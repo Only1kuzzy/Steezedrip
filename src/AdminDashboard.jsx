@@ -812,7 +812,7 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                 </svg>
               </span>
               <h3>Admin Access Restricted</h3>
-              <p>Enter the storemaster passkey to manage drops and view Paystack orders.</p>
+              <p>Enter the storemaster passkey to manage drops and view Paystack &amp; Crypto orders.</p>
               <form onSubmit={handleLogin} className="admin-auth-form">
                 <input
                   type="password"
@@ -865,7 +865,7 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                   <rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect>
                   <line x1="1" y1="10" x2="23" y2="10"></line>
                 </svg>
-                Paystack Orders
+                Orders (Paystack &amp; Crypto)
               </button>
               <button
                 className={`admin-tab ${activeTab === "settings" ? "active" : ""}`}
@@ -1453,7 +1453,7 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                       </svg>
                     </span>
                     <h4>No Orders Placed Yet</h4>
-                    <p>When customers check out via Paystack, their orders will populate here with verified payments.</p>
+                    <p>When customers check out via Paystack or Crypto (NOWPayments), their orders will populate here.</p>
                   </div>
                 ) : (
                   <div className="admin-table-wrapper">
@@ -1516,6 +1516,11 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                                 <strong>
                                   ₦{Number(ord.amount_ngn || 0).toLocaleString()}
                                 </strong>
+                                {Number(ord.amount_usd || 0) > 0 && (
+                                  <div style={{ fontSize: "11px", opacity: 0.7 }}>
+                                    ${Number(ord.amount_usd).toLocaleString()}
+                                  </div>
+                                )}
                               </td>
                               <td>
                                 <span
@@ -1525,6 +1530,11 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                                 >
                                   {ord.status ? ord.status.toUpperCase() : "PENDING"}
                                 </span>
+                                <div style={{ fontSize: "10px", opacity: 0.75, marginTop: "4px", textTransform: "uppercase" }}>
+                                  {ord.payment_gateway === "nowpayments"
+                                    ? `CRYPTO${ord.crypto_currency ? ` · ${ord.crypto_currency}` : ""}`
+                                    : ord.paystack_channel || "PAYSTACK"}
+                                </div>
                               </td>
                               <td style={{ maxWidth: "180px", fontSize: "12px" }}>
                                 {ord.delivery_address || "—"}
@@ -1587,6 +1597,16 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                         </span>
                       </div>
                       <div className="health-stat">
+                        <span className="health-label">NOWPayments (Crypto):</span>
+                        <span className={`health-badge ${systemHealth.nowpaymentsConfigured ? "ok" : "warn"}`}>
+                          {systemHealth.nowpaymentsConfigured
+                            ? systemHealth.nowpaymentsIpnConfigured
+                              ? "CONFIGURED (IPN ON)"
+                              : "CONFIGURED (ADD IPN)"
+                            : "TEST/DEMO MODE"}
+                        </span>
+                      </div>
+                      <div className="health-stat">
                         <span className="health-label">Cloudinary Storage:</span>
                         <span className={`health-badge ${systemHealth.cloudinaryConfigured ? "ok" : "warn"}`}>
                           {systemHealth.cloudinaryConfigured ? "CONFIGURED" : "DIRECT/DATA URL"}
@@ -1601,7 +1621,7 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                 </div>
 
                 <div className="admin-card" style={{ marginTop: "20px" }}>
-                  <h3 className="section-subtitle">How To Connect PostgreSQL & Paystack</h3>
+                  <h3 className="section-subtitle">How To Connect PostgreSQL, Paystack &amp; NOWPayments</h3>
                   <div className="admin-guide-steps">
                     <div className="step-item">
                       <strong>1. PostgreSQL (Neon / Railway / Render)</strong>
@@ -1616,13 +1636,19 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                       </p>
                     </div>
                     <div className="step-item">
-                      <strong>3. Cloudinary (Free Photo Storage)</strong>
+                      <strong>3. NOWPayments Crypto Gateway (USDT, BTC, ETH, 300+ Coins)</strong>
+                      <p>
+                        Sign in at nowpayments.io → Store Settings → API Keys &amp; IPN. Add <code>NOWPAYMENTS_API_KEY</code> and <code>NOWPAYMENTS_IPN_SECRET</code> to <code>server/.env</code> and your Render Environment Variables.
+                      </p>
+                    </div>
+                    <div className="step-item">
+                      <strong>4. Cloudinary (Free Photo Storage)</strong>
                       <p>
                         Log in to Cloudinary.com → Settings → API Keys. Put your <code>CLOUDINARY_CLOUD_NAME</code>, <code>CLOUDINARY_API_KEY</code>, and <code>CLOUDINARY_API_SECRET</code> in <code>server/.env</code>.
                       </p>
                     </div>
                     <div className="step-item">
-                      <strong>4. Google Sheets Live Webhook (Optional Auto-Sync)</strong>
+                      <strong>5. Google Sheets Live Webhook (Optional Auto-Sync)</strong>
                       <p>
                         To automatically sync products to your Google Sheet whenever uploaded, open your Google Sheet, click <code>Extensions → Apps Script</code>, paste the code from <code>google-sheets-backup-script.gs</code>, and deploy as a Web App. Place the Web App URL in <code>server/.env</code> as <code>GOOGLE_SHEET_WEBHOOK_URL</code>.
                       </p>

@@ -13,6 +13,9 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+// Trust reverse proxy (Render / Vercel) for accurate protocol & rate-limiting IPs
+app.set("trust proxy", 1);
+
 // Security: Helmet HTTP security headers
 app.use(
   helmet({
@@ -46,6 +49,7 @@ const paymentLimiter = rateLimit({
   message: { success: false, error: "Payment attempt threshold reached. Please wait a moment." },
 });
 app.use("/api/payments/initialize", paymentLimiter);
+app.use("/api/payments/crypto/initialize", paymentLimiter);
 
 // Enable CORS for frontend
 app.use(cors());
@@ -80,6 +84,12 @@ app.get("/api/health", async (req, res) => {
     postgresError: dbError,
     isDbPaused,
     paystackConfigured: Boolean(process.env.PAYSTACK_SECRET_KEY),
+    nowpaymentsConfigured: Boolean(
+      process.env.NOWPAYMENTS_API_KEY && process.env.NOWPAYMENTS_API_KEY.trim()
+    ),
+    nowpaymentsIpnConfigured: Boolean(
+      process.env.NOWPAYMENTS_IPN_SECRET && process.env.NOWPAYMENTS_IPN_SECRET.trim()
+    ),
     cloudinaryConfigured: Boolean(process.env.CLOUDINARY_CLOUD_NAME),
   });
 });

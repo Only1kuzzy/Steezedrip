@@ -48,7 +48,7 @@ export async function initDb() {
       );
     `);
 
-    // Orders table for Paystack payments
+    // Orders table for Paystack & Crypto (NOWPayments) payments
     await client.query(`
       CREATE TABLE IF NOT EXISTS orders (
         id SERIAL PRIMARY KEY,
@@ -61,10 +61,21 @@ export async function initDb() {
         amount_ngn NUMERIC NOT NULL,
         amount_usd NUMERIC NOT NULL,
         status VARCHAR(50) DEFAULT 'pending',
+        payment_gateway VARCHAR(50) DEFAULT 'paystack',
+        crypto_currency VARCHAR(50),
+        external_payment_id VARCHAR(150),
         paystack_channel VARCHAR(50),
         paid_at TIMESTAMP WITH TIME ZONE,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
+    `);
+
+    // Safely migrate existing orders table with crypto payment columns
+    await client.query(`
+      ALTER TABLE orders
+        ADD COLUMN IF NOT EXISTS payment_gateway VARCHAR(50) DEFAULT 'paystack',
+        ADD COLUMN IF NOT EXISTS crypto_currency VARCHAR(50),
+        ADD COLUMN IF NOT EXISTS external_payment_id VARCHAR(150);
     `);
 
     // Admin settings / auth table

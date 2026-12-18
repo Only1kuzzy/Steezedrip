@@ -733,7 +733,8 @@ function CheckoutModal({ cart, onClose, onBack, onClearCart }) {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState("paystack"); // "paystack" | "whatsapp"
+  const [paymentMethod, setPaymentMethod] = useState("paystack"); // "paystack" | "crypto" | "whatsapp"
+  const [cryptoCurrency, setCryptoCurrency] = useState("");
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [orderReceipt, setOrderReceipt] = useState(null);
@@ -766,19 +767,24 @@ function CheckoutModal({ cart, onClose, onBack, onClearCart }) {
     ].join("\n");
   };
 
-  const handlePaystackPayment = async () => {
+  const validateOnlineCustomerFields = () => {
     if (!name.trim()) {
       setErrorMsg("Please enter your full name.");
-      return;
+      return false;
     }
     if (!email.trim() || !email.includes("@")) {
       setErrorMsg("Please enter a valid email address for your order receipt.");
-      return;
+      return false;
     }
     if (!phone.trim()) {
       setErrorMsg("Please enter your phone or WhatsApp number.");
-      return;
+      return false;
     }
+    return true;
+  };
+
+  const handlePaystackPayment = async () => {
+    if (!validateOnlineCustomerFields()) return;
 
     setErrorMsg("");
     setIsProcessing(true);
@@ -818,6 +824,8 @@ function CheckoutModal({ cart, onClose, onBack, onClearCart }) {
         name: name.trim(),
         email: email.trim(),
         amountNGN: subtotalNGN,
+        amountUSD: subtotalUSD,
+        gateway: "paystack",
         items: [...cart],
         demoMode: Boolean(data.demoMode),
       });
@@ -826,6 +834,63 @@ function CheckoutModal({ cart, onClose, onBack, onClearCart }) {
     } catch (err) {
       console.error("Payment error:", err);
       setErrorMsg(err.message || "Could not connect to payment gateway.");
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleCryptoPayment = async () => {
+    if (!validateOnlineCustomerFields()) return;
+
+    setErrorMsg("");
+    setIsProcessing(true);
+
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/payments/crypto/initialize`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: name.trim(),
+          email: email.trim(),
+          phone: phone.trim(),
+          address: address.trim(),
+          cart,
+          amountNGN: subtotalNGN,
+          amountUSD: subtotalUSD,
+          payCurrency: cryptoCurrency || undefined,
+          returnUrl: window.location.origin,
+        }),
+      });
+
+      const data = await res.json();
+      if (!data.success) {
+        throw new Error(data.error || "Failed to initialize crypto checkout");
+      }
+
+      // Redirect customer to NOWPayments hosted invoice page
+      if (data.invoice_url) {
+        window.location.href = data.invoice_url;
+        return;
+      }
+
+      // Demo mode when NOWPAYMENTS_API_KEY is not yet configured
+      await fetch(`${BACKEND_URL}/api/payments/crypto/verify/${encodeURIComponent(data.reference)}`);
+
+      setOrderReceipt({
+        reference: data.reference,
+        name: name.trim(),
+        email: email.trim(),
+        amountNGN: subtotalNGN,
+        amountUSD: subtotalUSD,
+        gateway: "nowpayments",
+        items: [...cart],
+        demoMode: Boolean(data.demoMode),
+      });
+
+      if (onClearCart) onClearCart();
+    } catch (err) {
+      console.error("Crypto payment error:", err);
+      setErrorMsg(err.message || "Could not connect to NOWPayments gateway.");
     } finally {
       setIsProcessing(false);
     }
@@ -907,13 +972,19 @@ function CheckoutModal({ cart, onClose, onBack, onClearCart }) {
               </div>
               <div className="checkout-row total">
                 <span>Total Paid</span>
-                <span>{formatNGN(orderReceipt.amountNGN)}</span>
+                <span>
+                  {orderReceipt.gateway === "nowpayments"
+                    ? `${formatUSD(orderReceipt.amountUSD)} (${formatNGN(orderReceipt.amountNGN)})`
+                    : formatNGN(orderReceipt.amountNGN)}
+                </span>
               </div>
             </div>
 
             {orderReceipt.demoMode && (
               <p className="admin-hint" style={{ color: "var(--gold)", marginBottom: "16px", fontSize: "12px" }}>
-                ✓ Recorded in database in Test Mode. Add Paystack Live Keys to take real payments.
+                {orderReceipt.gateway === "nowpayments"
+                  ? "✓ Recorded in database in Test Mode. Add NOWPAYMENTS_API_KEY in server/.env to accept live crypto payments."
+                  : "✓ Recorded in database in Test Mode. Add Paystack Live Keys to take real payments."}
               </p>
             )}
 
@@ -958,29 +1029,47 @@ function CheckoutModal({ cart, onClose, onBack, onClearCart }) {
           </div>
 
           {/* Payment Method Selector */}
-          <div className="payment-method-toggle" style={{ display: "flex", gap: "8px", margin: "16px 0 20px" }}>
+          <div className="payment-method-toggle">
             <button
               type="button"
               className={`btn btn-sm ${paymentMethod === "paystack" ? "btn-primary" : "btn-outline"}`}
-              style={{ flex: 1, justifyContent: "center", display: "inline-flex", alignItems: "center", gap: "6px" }}
-              onClick={() => setPaymentMethod("paystack")}
+              onClick={() => {
+                setPaymentMethod("paystack");
+                if (errorMsg) setErrorMsg("");
+              }}
             >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect>
                 <line x1="1" y1="10" x2="23" y2="10"></line>
               </svg>
-              Pay Online (Paystack)
+              Card / Bank
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${paymentMethod === "crypto" ? "btn-primary" : "btn-outline"}`}
+              onClick={() => {
+                setPaymentMethod("crypto");
+                if (errorMsg) setErrorMsg("");
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="9"></circle>
+                <path d="M9.5 8h4a2 2 0 0 1 0 4h-4m0-4v8m0-4h4.5a2 2 0 0 1 0 4H9.5"></path>
+              </svg>
+              Crypto (USDT/BTC)
             </button>
             <button
               type="button"
               className={`btn btn-sm ${paymentMethod === "whatsapp" ? "btn-primary" : "btn-outline"}`}
-              style={{ flex: 1, justifyContent: "center", display: "inline-flex", alignItems: "center", gap: "6px" }}
-              onClick={() => setPaymentMethod("whatsapp")}
+              onClick={() => {
+                setPaymentMethod("whatsapp");
+                if (errorMsg) setErrorMsg("");
+              }}
             >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
               </svg>
-              WhatsApp Order
+              WhatsApp
             </button>
           </div>
 
@@ -995,11 +1084,11 @@ function CheckoutModal({ cart, onClose, onBack, onClearCart }) {
                 if (errorMsg) setErrorMsg("");
               }}
             />
-            {paymentMethod === "paystack" && (
+            {(paymentMethod === "paystack" || paymentMethod === "crypto") && (
               <input
                 type="email"
                 className={`ck-input ${errorMsg && (!email.trim() || !email.includes("@")) ? "has-error" : ""}`}
-                placeholder="Email address (for Paystack receipt) *"
+                placeholder={`Email address (for ${paymentMethod === "crypto" ? "NOWPayments" : "Paystack"} receipt) *`}
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value);
@@ -1023,6 +1112,24 @@ function CheckoutModal({ cart, onClose, onBack, onClearCart }) {
               value={address}
               onChange={(e) => setAddress(e.target.value)}
             />
+            {paymentMethod === "crypto" && (
+              <select
+                className="ck-input"
+                value={cryptoCurrency}
+                onChange={(e) => setCryptoCurrency(e.target.value)}
+                aria-label="Preferred cryptocurrency"
+              >
+                <option value="">Choose coin at checkout (USDT, BTC, ETH, SOL, 300+)</option>
+                <option value="usdttrc20">USDT (TRC-20 — Low Fee)</option>
+                <option value="usdtbsc">USDT (BEP-20 / BSC)</option>
+                <option value="usdterc20">USDT (ERC-20)</option>
+                <option value="usdcsol">USDC (Solana)</option>
+                <option value="btc">Bitcoin (BTC)</option>
+                <option value="eth">Ethereum (ETH)</option>
+                <option value="sol">Solana (SOL)</option>
+                <option value="ltc">Litecoin (LTC)</option>
+              </select>
+            )}
             {errorMsg && (
               <p style={{ color: "#d9534f", fontSize: "13px", margin: "6px 0 0", fontWeight: "600" }}>
                 {errorMsg}
@@ -1043,6 +1150,18 @@ function CheckoutModal({ cart, onClose, onBack, onClearCart }) {
                   ? "Connecting to Paystack..."
                   : `Pay ${formatNGN(subtotalNGN)} with Paystack →`}
               </button>
+            ) : paymentMethod === "crypto" ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-lg"
+                style={{ width: "100%", justifyContent: "center" }}
+                disabled={isProcessing}
+                onClick={handleCryptoPayment}
+              >
+                {isProcessing
+                  ? "Creating Crypto Invoice..."
+                  : `Pay ${formatUSD(subtotalUSD)} with Crypto →`}
+              </button>
             ) : (
               <a
                 className="btn btn-wa"
@@ -1061,6 +1180,8 @@ function CheckoutModal({ cart, onClose, onBack, onClearCart }) {
           <p className="pm-note">
             {paymentMethod === "paystack"
               ? "Secured by Paystack: Supports Debit/Credit Cards, Bank Transfer, Apple Pay, and USSD."
+              : paymentMethod === "crypto"
+              ? "Powered by NOWPayments: Pay securely with USDT, USDC, BTC, ETH, SOL, and 300+ cryptocurrencies."
               : "Fill in your details above, then tap the button — your full order lands straight in our WhatsApp."}
           </p>
         </div>
@@ -1371,11 +1492,49 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const orderStatus = params.get("order");
-    if (orderStatus) {
-      setOrderBanner({ status: orderStatus, ref: params.get("ref") });
-      if (orderStatus === "success") setCart([]);
-      window.history.replaceState({}, "", window.location.pathname);
+    const orderRef = params.get("ref");
+    const npId = params.get("NP_id");
+
+    if (!orderStatus) return;
+
+    window.history.replaceState({}, "", window.location.pathname);
+
+    if (orderStatus === "crypto" && orderRef) {
+      setOrderBanner({
+        status: "pending",
+        ref: orderRef,
+        detail: "Verifying your crypto transaction...",
+      });
+
+      const query = npId ? `?paymentId=${encodeURIComponent(npId)}` : "";
+      fetch(`${BACKEND_URL}/api/payments/crypto/verify/${encodeURIComponent(orderRef)}${query}`)
+        .then((res) => res.json())
+        .then((data) => {
+          if (data.verified) {
+            setOrderBanner({ status: "success", ref: orderRef });
+            setCart([]);
+          } else if (data.pendingConfirmation) {
+            setOrderBanner({
+              status: "pending",
+              ref: orderRef,
+              detail: `Crypto payment detected (${String(data.status || "confirming").toUpperCase()}) — awaiting blockchain confirmation.`,
+            });
+          } else {
+            setOrderBanner({ status: "failed", ref: orderRef });
+          }
+        })
+        .catch(() => {
+          setOrderBanner({
+            status: "pending",
+            ref: orderRef,
+            detail: "Crypto order received — awaiting confirmation from NOWPayments.",
+          });
+        });
+      return;
     }
+
+    setOrderBanner({ status: orderStatus, ref: orderRef });
+    if (orderStatus === "success") setCart([]);
   }, []);
   const heroRef = useRef(null);
   const frontCardRef = useRef(null);
@@ -1762,6 +1921,7 @@ export default function App() {
           color:#fff; box-shadow:var(--shadow);
         }
         .order-banner.success{background:#1f7a3d;}
+        .order-banner.pending{background:#7d5814;}
         .order-banner.failed{background:#6E141A;}
         .order-banner.cancelled{background:#333333;}
         .order-banner button{background:none; border:none; color:#fff; cursor:pointer; font-size:14px; opacity:0.8;}
@@ -1820,8 +1980,19 @@ export default function App() {
           transition:transform 0.25s ease, background 0.25s ease, border-color 0.25s ease, color .25s ease;
         }
         .btn:hover{transform:translateY(-2px);}
-        .btn-gold{background:var(--primary); color:#ffffff; border-color:var(--primary);}
-        .btn-gold:hover{background:var(--primary-hover); border-color:var(--primary-hover); color:#ffffff;}
+        .btn-gold, .btn-primary{background:var(--primary); color:#ffffff; border-color:var(--primary);}
+        .btn-gold:hover, .btn-primary:hover{background:var(--primary-hover); border-color:var(--primary-hover); color:#ffffff;}
+        .btn-sm{padding:9px 14px; font-size:11px; letter-spacing:0.1em;}
+        .btn-lg{padding:15px 28px; font-size:13px;}
+        .payment-method-toggle{
+          display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin:16px 0 20px;
+        }
+        .payment-method-toggle .btn{
+          justify-content:center; padding:10px 8px; white-space:nowrap; gap:5px;
+        }
+        @media (max-width: 480px){
+          .payment-method-toggle{grid-template-columns:1fr;}
+        }
         .btn-outline{border-color:var(--line); color:var(--text);}
         .btn-outline:hover{border-color:var(--primary); color:var(--primary);}
         .btn-wa{border-color:#3fae5c; color:#2f8a49;}
@@ -3489,7 +3660,10 @@ export default function App() {
       {orderBanner && (
         <div className={`order-banner ${orderBanner.status}`}>
           <span>
-            {orderBanner.status === "success" && "Payment received — your order is confirmed! We'll reach out on WhatsApp to arrange delivery."}
+            {orderBanner.status === "success" &&
+              `Payment received${orderBanner.ref ? ` (${orderBanner.ref})` : ""} — your order is confirmed! We'll reach out on WhatsApp to arrange delivery.`}
+            {orderBanner.status === "pending" &&
+              `${orderBanner.detail || "Payment is awaiting confirmation"}${orderBanner.ref ? ` (Ref: ${orderBanner.ref})` : ""}`}
             {orderBanner.status === "failed" && "That payment didn't go through. No charge was made — please try again."}
             {orderBanner.status === "cancelled" && "Payment was cancelled. Your bag is still saved whenever you're ready."}
           </span>
