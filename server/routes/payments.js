@@ -208,6 +208,19 @@ async function updateCryptoOrderStatus(
   }
 }
 
+async function findSoldOutCartItems(cart) {
+  if (!hasDbUrl || !pool || !Array.isArray(cart) || cart.length === 0) return [];
+  const productIds = Array.from(
+    new Set(cart.map((item) => item?.productId || item?.id).filter(Boolean))
+  );
+  if (productIds.length === 0) return [];
+  const result = await pool.query(
+    "SELECT name FROM products WHERE id = ANY($1) AND sold_out = TRUE",
+    [productIds]
+  );
+  return result.rows.map((r) => r.name);
+}
+
 // POST /api/payments/initialize (Paystack)
 router.post("/initialize", async (req, res) => {
   try {
@@ -217,6 +230,14 @@ router.post("/initialize", async (req, res) => {
       return res.status(400).json({
         success: false,
         error: "Missing required fields: email, amountNGN, or cart items.",
+      });
+    }
+
+    const soldOutItems = await findSoldOutCartItems(cart);
+    if (soldOutItems.length > 0) {
+      return res.status(400).json({
+        success: false,
+        error: `Sold out item(s) in bag: ${soldOutItems.join(", ")}. Please remove them before checking out.`,
       });
     }
 
@@ -363,6 +384,14 @@ router.post("/crypto/initialize", async (req, res) => {
       return res.status(400).json({
         success: false,
         error: "Missing required fields: email, valid USD amount, or cart items.",
+      });
+    }
+
+    const soldOutItems = await findSoldOutCartItems(cart);
+    if (soldOutItems.length > 0) {
+      return res.status(400).json({
+        success: false,
+        error: `Sold out item(s) in bag: ${soldOutItems.join(", ")}. Please remove them before checking out.`,
       });
     }
 

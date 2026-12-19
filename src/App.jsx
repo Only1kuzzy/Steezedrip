@@ -394,6 +394,8 @@ function parseProductsCSV(csvText) {
       if (images.length === 0) images.push({ src: mainImg, pos: "center 20%", label: "Front" });
 
       const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || `item-${r}`;
+      const soldOutVal = getVal(row, "sold_out", "soldout", "out_of_stock", "unavailable").toLowerCase();
+      const soldOut = ["true", "1", "yes", "sold out", "soldout"].includes(soldOutVal);
 
       products.push({
         id: slug,
@@ -411,6 +413,7 @@ function parseProductsCSV(csvText) {
         images,
         colors,
         sizes: sizes.length ? sizes : SIZES,
+        soldOut,
       });
     }
     const hasNotAverage = products.some((p) => p.name.toLowerCase().includes("not average"));
@@ -542,6 +545,62 @@ function Toast({ toast, onClose }) {
   );
 }
 
+/* ---------- product card ---------- */
+
+function ProductCard({ item, onSelect }) {
+  const isSoldOut = Boolean(item.soldOut);
+  return (
+    <Reveal key={item.id || item.name}>
+      <TiltCard>
+        <div
+          className={`product-card ${isSoldOut ? "is-sold-out" : ""}`}
+          onClick={() => onSelect(item)}
+          role="button"
+          tabIndex={0}
+        >
+          <div className="swatch">
+            {isSoldOut ? (
+              <span className="card-tag sold-out-tag">SOLD OUT</span>
+            ) : (
+              item.tag && <span className="card-tag">{item.tag}</span>
+            )}
+            <img src={item.img} alt={item.name} style={{ objectPosition: item.pos }} />
+            <div className="swatch-view">
+              <button
+                className="quick-view-btn"
+                onClick={(e) => { e.stopPropagation(); onSelect(item); }}
+                aria-label={`${isSoldOut ? "View details" : "Quick view"} ${item.name}`}
+                style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+                {isSoldOut ? "View Details" : "Quick View"}
+              </button>
+              <span className="quick-view-label">
+                {isSoldOut ? "Currently Sold Out" : "Pick size & quantity"}
+              </span>
+            </div>
+          </div>
+          <span className="product-cat">{item.cat}</span>
+          <h3 className="product-name">{item.name}</h3>
+          <div className="price-row">
+            <span className="primary">
+              {item.priceN || (item.priceNGN ? formatNGN(item.priceNGN) : "₦60,000")}
+            </span>
+            <span className="secondary">
+              {isSoldOut
+                ? "SOLD OUT"
+                : item.priceD || (item.priceUSD ? formatUSD(item.priceUSD) : "$45")}
+            </span>
+          </div>
+        </div>
+      </TiltCard>
+    </Reveal>
+  );
+}
+
 /* ---------- product modal ---------- */
 
 function ProductModal({ product, onClose, onAddToCart }) {
@@ -577,7 +636,11 @@ function ProductModal({ product, onClose, onAddToCart }) {
         <button className="pm-close" onClick={onClose} aria-label="Close">✕</button>
         <div className="pm-image">
           <img src={currentImg.src} alt={`${product.name} — ${currentImg.label || ""}`} style={{ objectPosition: currentImg.pos || "center 20%" }} />
-          {product.tag && <span className="card-tag">{product.tag}</span>}
+          {product.soldOut ? (
+            <span className="card-tag sold-out-tag">SOLD OUT</span>
+          ) : (
+            product.tag && <span className="card-tag">{product.tag}</span>
+          )}
           {gallery.length > 1 && (
             <div className="pm-thumbs">
               {gallery.map((g, i) => (
@@ -643,18 +706,30 @@ function ProductModal({ product, onClose, onAddToCart }) {
           </div>
 
           <div className="pm-actions">
-            <button className="btn btn-gold" onClick={handleAdd}>
-              {added ? "Added ✓" : "Add To Cart"}
+            <button
+              className="btn btn-gold"
+              onClick={handleAdd}
+              disabled={Boolean(product.soldOut)}
+            >
+              {product.soldOut ? "Sold Out" : added ? "Added ✓" : "Add To Cart"}
             </button>
             <a
               className="btn btn-wa"
-              href={waLink(`Hi SteezeDrip, I'd like to enquire about the ${product.name} — size ${size}, ${color}.`)}
+              href={waLink(
+                product.soldOut
+                  ? `Hi SteezeDrip, I saw ${product.name} is sold out — will there be a restock?`
+                  : `Hi SteezeDrip, I'd like to enquire about the ${product.name} — size ${size}, ${color}.`
+              )}
               target="_blank" rel="noopener noreferrer"
             >
-              Enquire On WhatsApp
+              {product.soldOut ? "Ask About Restock On WhatsApp" : "Enquire On WhatsApp"}
             </a>
           </div>
-          <p className="pm-note">Orders are confirmed by DM — add to bag, then check out via WhatsApp.</p>
+          <p className="pm-note">
+            {product.soldOut
+              ? "This piece is currently sold out. Message us on WhatsApp to ask about upcoming drops."
+              : "Orders are confirmed by DM — add to bag, then check out via Paystack, Crypto, or WhatsApp."}
+          </p>
         </div>
       </div>
     </div>
@@ -1550,6 +1625,13 @@ export default function App() {
   };
 
   const addToCart = (product, size, color, qty) => {
+    if (product?.soldOut) {
+      showToast({
+        type: "error",
+        msg: `${product.name} is currently sold out.`,
+      });
+      return;
+    }
     setCart((prev) => {
       const id = `${product.id}__${size}__${color}`;
       const existing = prev.find((i) => i.id === id);
@@ -2108,6 +2190,17 @@ export default function App() {
           position:absolute; top:12px; left:12px; font-size:10px; letter-spacing:0.16em;
           background:var(--primary); color:#ffffff; padding:5px 9px; border:1px solid var(--primary-hover);
           z-index:2; font-weight:700; border-radius:2px;
+        }
+        .card-tag.sold-out-tag{
+          background:#0D0D0D; color:#FFFFFF; border-color:var(--primary);
+          letter-spacing:0.18em;
+        }
+        .product-card.is-sold-out .swatch img{
+          opacity:0.68;
+          filter:grayscale(20%);
+        }
+        .product-card.is-sold-out .price-row .secondary{
+          color:var(--primary); font-weight:700; letter-spacing:0.1em; font-size:11px;
         }
         .product-cat{font-size:11px; letter-spacing:0.18em; text-transform:uppercase; color:#6b6558;}
         .product-name{font-family:'Big Shoulders Display'; font-size:25px; font-weight:700; margin:2px 0 0; color:#17140f;}
@@ -3058,6 +3151,20 @@ export default function App() {
           background: rgba(217, 178, 60, 0.2);
           color: #d9b23c;
         }
+        .admin-status-pill.soldout {
+          background: rgba(110, 20, 26, 0.25);
+          color: #f87171;
+          border: 1px solid rgba(248, 113, 113, 0.35);
+        }
+        .admin-soldout-btn {
+          border-color: rgba(110, 20, 26, 0.55);
+          color: #f87171;
+        }
+        .admin-soldout-btn:hover {
+          background: #6E141A;
+          border-color: #6E141A;
+          color: #fff;
+        }
         .admin-badge-tag {
           font-size: 10px;
           font-weight: 800;
@@ -3731,37 +3838,7 @@ export default function App() {
 
             <div className="collection-grid">
               {collection.slice(0, 3).map((item) => (
-                <Reveal key={item.id || item.name}>
-                  <TiltCard>
-                    <div className="product-card" onClick={() => openProduct(item)} role="button" tabIndex={0}>
-                      <div className="swatch">
-                        {item.tag && <span className="card-tag">{item.tag}</span>}
-                        <img src={item.img} alt={item.name} style={{ objectPosition: item.pos }} />
-                        <div className="swatch-view">
-                          <button
-                            className="quick-view-btn"
-                            onClick={(e) => { e.stopPropagation(); openProduct(item); }}
-                            aria-label={`Quick view ${item.name}`}
-                            style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
-                          >
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                              <circle cx="12" cy="12" r="3"></circle>
-                            </svg>
-                            Quick View
-                          </button>
-                          <span className="quick-view-label">Pick size &amp; quantity</span>
-                        </div>
-                      </div>
-                      <span className="product-cat">{item.cat}</span>
-                      <h3 className="product-name">{item.name}</h3>
-                      <div className="price-row">
-                        <span className="primary">{item.priceN}</span>
-                        <span className="secondary">{item.priceD}</span>
-                      </div>
-                    </div>
-                  </TiltCard>
-                </Reveal>
+                <ProductCard key={item.id || item.name} item={item} onSelect={openProduct} />
               ))}
             </div>
           </section>
@@ -3933,41 +4010,7 @@ export default function App() {
                 return matchesFilter && matchesSearch;
               })
               .map((item) => (
-                <Reveal key={item.id || item.name}>
-                  <TiltCard>
-                    <div className="product-card" onClick={() => openProduct(item)} role="button" tabIndex={0}>
-                      <div className="swatch">
-                        {item.tag && <span className="card-tag">{item.tag}</span>}
-                        <img src={item.img} alt={item.name} style={{ objectPosition: item.pos }} />
-                        <div className="swatch-view">
-                          <button
-                            className="quick-view-btn"
-                            onClick={(e) => { e.stopPropagation(); openProduct(item); }}
-                            aria-label={`Quick view ${item.name}`}
-                            style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
-                          >
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                              <circle cx="12" cy="12" r="3"></circle>
-                            </svg>
-                            Quick View
-                          </button>
-                          <span className="quick-view-label">Pick size &amp; quantity</span>
-                        </div>
-                      </div>
-                      <span className="product-cat">{item.cat}</span>
-                      <h3 className="product-name">{item.name}</h3>
-                      <div className="price-row">
-                        <span className="primary">
-                          {item.priceN || (item.priceNGN ? formatNGN(item.priceNGN) : "₦60,000")}
-                        </span>
-                        <span className="secondary">
-                          {item.priceD || (item.priceUSD ? formatUSD(item.priceUSD) : "$45")}
-                        </span>
-                      </div>
-                    </div>
-                  </TiltCard>
-                </Reveal>
+                <ProductCard key={item.id || item.name} item={item} onSelect={openProduct} />
               ))
           )}
         </div>
@@ -4029,7 +4072,9 @@ export default function App() {
             {(collection && collection.length > 0
               ? collection.map((item) => ({
                   title: item.name,
-                  note: item.tag || (item.category === "bestseller" ? "BESTSELLER" : "NEW DROP"),
+                  note: item.soldOut
+                    ? "SOLD OUT"
+                    : item.tag || (item.category === "bestseller" ? "BESTSELLER" : "NEW DROP"),
                   img: item.img || HERO_IMG,
                   pos: item.pos || "center 20%",
                   productId: item.id,

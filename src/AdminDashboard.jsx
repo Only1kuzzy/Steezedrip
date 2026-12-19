@@ -64,6 +64,7 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
   const [editTag, setEditTag] = useState("");
   const [editCategory, setEditCategory] = useState("");
   const [editDesc, setEditDesc] = useState("");
+  const [editSoldOut, setEditSoldOut] = useState(false);
   const [editSizes, setEditSizes] = useState([]);
   const [editColors, setEditColors] = useState([]);
   const [editGallery, setEditGallery] = useState([]);
@@ -90,7 +91,7 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
       "name", "category", "filter", "badge", "price_ngn", "price_usd",
       "description", "colors", "sizes", "image_url", "image_label",
       "image2_url", "image2_label", "image3_url", "image3_label",
-      "image4_url", "image4_label", "active"
+      "image4_url", "image4_label", "active", "sold_out"
     ];
 
     const escapeCsv = (val) => {
@@ -130,6 +131,7 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
         escapeCsv(imgs[3]?.src || ""),
         escapeCsv(imgs[3]?.label || (imgs[3]?.src ? "Detail Shot" : "")),
         escapeCsv(p.active !== false ? "TRUE" : "FALSE"),
+        escapeCsv(p.soldOut ? "TRUE" : "FALSE"),
       ];
       rows.push(row.join(","));
     }
@@ -464,6 +466,34 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
     }
   };
 
+  // Toggle sold out status
+  const handleToggleSoldOut = async (id, prodName) => {
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/products/${id}/sold-out`, {
+        method: "PATCH",
+      });
+      const data = await res.json();
+      if (data.success) {
+        setCatalog((prev) => {
+          const updated = prev.map((p) => (p.id === id ? { ...p, soldOut: data.soldOut } : p));
+          if (onCatalogUpdated) {
+            onCatalogUpdated(updated.filter((p) => p.active !== false));
+          }
+          return updated;
+        });
+        setCatalogFeedback({
+          type: "success",
+          text: data.soldOut
+            ? `"${prodName}" marked as SOLD OUT on the store.`
+            : `"${prodName}" marked as BACK IN STOCK.`,
+        });
+      }
+    } catch (err) {
+      console.error(err);
+      setCatalogFeedback({ type: "error", text: "Could not update sold-out status." });
+    }
+  };
+
   // Delete product
   const handleDeleteProduct = async (id, prodName) => {
     if (!window.confirm(`Are you sure you want to delete "${prodName}"?`)) return;
@@ -593,6 +623,7 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
     setEditTag(product.tag || "");
     setEditCategory(product.category || "latest");
     setEditDesc(product.desc || "");
+    setEditSoldOut(Boolean(product.soldOut));
     setEditSizes(
       Array.isArray(product.sizes) && product.sizes.length ? product.sizes : ["S", "M", "L", "XL"]
     );
@@ -717,6 +748,7 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
       formData.append("tag", editTag);
       formData.append("category", editCategory);
       formData.append("desc", editDesc);
+      formData.append("soldOut", String(editSoldOut));
       formData.append("sizes", JSON.stringify(editSizes));
       formData.append("colors", JSON.stringify(editColors));
 
@@ -1387,14 +1419,22 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                               <td>
                                 <span
                                   className={`admin-status-pill ${
-                                    item.active !== false ? "live" : "hidden"
+                                    item.active === false
+                                      ? "hidden"
+                                      : item.soldOut
+                                      ? "soldout"
+                                      : "live"
                                   }`}
                                 >
-                                  {item.active !== false ? "● LIVE" : "○ HIDDEN"}
+                                  {item.active === false
+                                    ? "○ HIDDEN"
+                                    : item.soldOut
+                                    ? "✕ SOLD OUT"
+                                    : "● LIVE"}
                                 </span>
                               </td>
                               <td>
-                                <div style={{ display: "flex", gap: "6px" }}>
+                                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                                   <button
                                     className="btn btn-outline btn-sm admin-edit-btn"
                                     onClick={() => handleStartEdit(item)}
@@ -1406,6 +1446,13 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                                       <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
                                     </svg>
                                     Edit
+                                  </button>
+                                  <button
+                                    className={`btn btn-outline btn-sm ${item.soldOut ? "" : "admin-soldout-btn"}`}
+                                    onClick={() => handleToggleSoldOut(item.id, item.name)}
+                                    title={item.soldOut ? "Mark piece available again" : "Mark piece as Sold Out"}
+                                  >
+                                    {item.soldOut ? "Restock" : "Sold Out"}
                                   </button>
                                   <button
                                     className="btn btn-outline btn-sm"
@@ -1761,6 +1808,31 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                   </div>
 
                   <div className="admin-field">
+                    <label className="admin-label">Availability</label>
+                    <label
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "10px",
+                        padding: "10px 12px",
+                        borderRadius: "4px",
+                        border: "1px solid var(--line)",
+                        background: editSoldOut ? "rgba(110, 20, 26, 0.14)" : "var(--bg-soft)",
+                        cursor: "pointer",
+                        fontSize: "13px",
+                        fontWeight: 600,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={editSoldOut}
+                        onChange={(e) => setEditSoldOut(e.target.checked)}
+                      />
+                      <span>Mark this piece as SOLD OUT (disables Add to Cart on storefront)</span>
+                    </label>
+                  </div>
+
+                  <div className="admin-field">
                     <label className="admin-label">Description / Fit / Notes</label>
                     <textarea
                       className="ck-input"
@@ -1953,10 +2025,14 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                       Live preview with updated drop details and primary cover photo.
                     </p>
 
-                    <div className="product-card preview-card">
+                    <div className={`product-card preview-card ${editSoldOut ? "is-sold-out" : ""}`}>
                       <div className="card-media">
                         <img src={editCoverImage} alt="Cover Preview" className="card-img" />
-                        {editTag && <span className="card-tag">{editTag}</span>}
+                        {editSoldOut ? (
+                          <span className="card-tag sold-out-tag">SOLD OUT</span>
+                        ) : (
+                          editTag && <span className="card-tag">{editTag}</span>
+                        )}
                       </div>
                       <div className="card-info">
                         <div className="card-cat">{editCat || "Category"}</div>

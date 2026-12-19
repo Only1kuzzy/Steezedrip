@@ -46,6 +46,7 @@ export const CSV_HEADERS = [
   "image4_url",
   "image4_label",
   "active",
+  "sold_out",
 ];
 
 /**
@@ -88,6 +89,7 @@ export function generateProductsCsv(products) {
       escapeCsvField(images[3]?.src || ""),
       escapeCsvField(images[3]?.label || (images[3]?.src ? "Detail Shot" : "")),
       escapeCsvField(p.active !== false ? "TRUE" : "FALSE"),
+      escapeCsvField(p.soldOut ? "TRUE" : "FALSE"),
     ];
 
     rows.push(row.join(","));

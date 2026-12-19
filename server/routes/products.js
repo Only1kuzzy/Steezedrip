@@ -144,30 +144,36 @@ async function uploadToCloudinary(fileBuffer, mimeType) {
   });
 }
 
+// Helper: map a database product row into the frontend schema
+function mapProductRow(r) {
+  return {
+    id: r.id,
+    name: r.name,
+    cat: r.cat,
+    priceNGN: Number(r.price_ngn),
+    priceUSD: Number(r.price_usd),
+    priceN: `₦${Number(r.price_ngn).toLocaleString("en-NG")}`,
+    priceD: `$${Number(r.price_usd).toLocaleString("en-US")}`,
+    tag: r.tag,
+    category: r.category,
+    img: r.img,
+    pos: r.pos || "center 20%",
+    desc: r.description,
+    images: Array.isArray(r.images) ? r.images : [],
+    colors: Array.isArray(r.colors) ? r.colors : [],
+    sizes: Array.isArray(r.sizes) ? r.sizes : [],
+    active: r.active,
+    soldOut: Boolean(r.sold_out),
+  };
+}
+
 // Helper: fetch all products for sheet backup
 export async function fetchAllProductsForBackup() {
   if (hasDbUrl && pool) {
     try {
       const result = await pool.query("SELECT * FROM products ORDER BY created_at DESC");
       if (result.rows && result.rows.length > 0) {
-        return result.rows.map((r) => ({
-          id: r.id,
-          name: r.name,
-          cat: r.cat,
-          priceNGN: Number(r.price_ngn),
-          priceUSD: Number(r.price_usd),
-          priceN: `₦${Number(r.price_ngn).toLocaleString("en-NG")}`,
-          priceD: `$${Number(r.price_usd).toLocaleString("en-US")}`,
-          tag: r.tag,
-          category: r.category,
-          img: r.img,
-          pos: r.pos || "center 20%",
-          desc: r.description,
-          images: Array.isArray(r.images) ? r.images : [],
-          colors: Array.isArray(r.colors) ? r.colors : [],
-          sizes: Array.isArray(r.sizes) ? r.sizes : [],
-          active: r.active,
-        }));
+        return result.rows.map(mapProductRow);
       }
     } catch (err) {
       console.warn("Could not query DB for sheet backup:", err.message);
@@ -235,24 +241,7 @@ router.get("/", async (req, res) => {
         const result = await pool.query(query);
 
         // Transform rows to match frontend schema
-        const products = result.rows.map((r) => ({
-          id: r.id,
-          name: r.name,
-          cat: r.cat,
-          priceNGN: Number(r.price_ngn),
-          priceUSD: Number(r.price_usd),
-          priceN: `₦${Number(r.price_ngn).toLocaleString("en-NG")}`,
-          priceD: `$${Number(r.price_usd).toLocaleString("en-US")}`,
-          tag: r.tag,
-          category: r.category,
-          img: r.img,
-          pos: r.pos || "center 20%",
-          desc: r.description,
-          images: Array.isArray(r.images) ? r.images : [],
-          colors: Array.isArray(r.colors) ? r.colors : [],
-          sizes: Array.isArray(r.sizes) ? r.sizes : [],
-          active: r.active,
-        }));
+        const products = result.rows.map(mapProductRow);
 
         return res.json({ success: true, count: products.length, products, source: "postgres" });
       } catch (dbErr) {
@@ -311,6 +300,7 @@ router.post(
         desc,
         colors,
         sizes,
+        soldOut,
         mainImageUrl,
         extraImageUrls,
       } = req.body;
@@ -407,13 +397,14 @@ router.post(
         colors: parsedColors,
         sizes: parsedSizes,
         active: true,
+        soldOut: soldOut === true || soldOut === "true",
       };
 
       if (hasDbUrl && pool) {
         try {
           await pool.query(
-            `INSERT INTO products (id, name, cat, price_ngn, price_usd, tag, category, img, pos, description, images, colors, sizes, active)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+            `INSERT INTO products (id, name, cat, price_ngn, price_usd, tag, category, img, pos, description, images, colors, sizes, active, sold_out)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
             [
               newProduct.id,
               newProduct.name,
@@ -429,6 +420,7 @@ router.post(
               JSON.stringify(newProduct.colors),
               JSON.stringify(newProduct.sizes),
               newProduct.active,
+              newProduct.soldOut,
             ]
           );
         } catch (dbErr) {
@@ -479,6 +471,7 @@ router.put(
         colors,
         sizes,
         active,
+        soldOut,
         pos,
         existingImages,
         mainImageUrl,
@@ -492,23 +485,7 @@ router.put(
         if (queryRes.rowCount === 0) {
           return res.status(404).json({ success: false, error: "Product not found" });
         }
-        const r = queryRes.rows[0];
-        currentProduct = {
-          id: r.id,
-          name: r.name,
-          cat: r.cat,
-          priceNGN: Number(r.price_ngn),
-          priceUSD: Number(r.price_usd),
-          tag: r.tag,
-          category: r.category,
-          img: r.img,
-          pos: r.pos,
-          desc: r.description,
-          images: Array.isArray(r.images) ? r.images : [],
-          colors: Array.isArray(r.colors) ? r.colors : [],
-          sizes: Array.isArray(r.sizes) ? r.sizes : [],
-          active: r.active,
-        };
+        currentProduct = mapProductRow(queryRes.rows[0]);
       } else {
         currentProduct = fallbackProducts.find((p) => p.id === id);
         if (!currentProduct) {
@@ -613,6 +590,7 @@ router.put(
         colors: parsedColors || [],
         sizes: parsedSizes || [],
         active: active !== undefined ? (active === true || active === "true") : currentProduct.active,
+        soldOut: soldOut !== undefined ? (soldOut === true || soldOut === "true") : Boolean(currentProduct.soldOut),
       };
 
       if (hasDbUrl && pool) {
@@ -621,8 +599,8 @@ router.put(
            SET name = $1, cat = $2, price_ngn = $3, price_usd = $4, tag = $5,
                category = $6, img = $7, pos = $8, description = $9,
                images = $10, colors = $11, sizes = $12, active = $13,
-               updated_at = CURRENT_TIMESTAMP
-           WHERE id = $14`,
+               sold_out = $14, updated_at = CURRENT_TIMESTAMP
+           WHERE id = $15`,
           [
             updatedProduct.name,
             updatedProduct.cat,
@@ -637,6 +615,7 @@ router.put(
             JSON.stringify(updatedProduct.colors),
             JSON.stringify(updatedProduct.sizes),
             updatedProduct.active,
+            updatedProduct.soldOut,
             id,
           ]
         );
@@ -657,35 +636,43 @@ router.put(
   }
 );
 
-// PATCH /api/products/:id/toggle - Toggle active status
-router.patch("/:id/toggle", async (req, res) => {
-  const { id } = req.params;
+// Shared helper to toggle a boolean column/property (active or sold_out)
+async function toggleProductBooleanField(id, { dbColumn, propName }, res) {
   try {
     if (hasDbUrl && pool) {
-      const check = await pool.query("SELECT active FROM products WHERE id = $1", [id]);
+      const check = await pool.query(`SELECT ${dbColumn} FROM products WHERE id = $1`, [id]);
       if (check.rowCount === 0) {
         return res.status(404).json({ success: false, error: "Product not found" });
       }
-      const newStatus = !check.rows[0].active;
-      await pool.query("UPDATE products SET active = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2", [
-        newStatus,
-        id,
-      ]);
-      res.json({ success: true, id, active: newStatus });
+      const newVal = !Boolean(check.rows[0][dbColumn]);
+      await pool.query(
+        `UPDATE products SET ${dbColumn} = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2`,
+        [newVal, id]
+      );
+      res.json({ success: true, id, [propName]: newVal });
       triggerSheetBackup();
       return;
     }
 
     const item = fallbackProducts.find((p) => p.id === id);
     if (!item) return res.status(404).json({ success: false, error: "Product not found" });
-    item.active = !item.active;
-    res.json({ success: true, id, active: item.active });
+    item[propName] = !Boolean(item[propName]);
+    res.json({ success: true, id, [propName]: item[propName] });
     triggerSheetBackup();
-    return;
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}
+
+// PATCH /api/products/:id/toggle - Toggle active status
+router.patch("/:id/toggle", (req, res) =>
+  toggleProductBooleanField(req.params.id, { dbColumn: "active", propName: "active" }, res)
+);
+
+// PATCH /api/products/:id/sold-out - Toggle sold out status
+router.patch("/:id/sold-out", (req, res) =>
+  toggleProductBooleanField(req.params.id, { dbColumn: "sold_out", propName: "soldOut" }, res)
+);
 
 // DELETE /api/products/:id - Delete a drop
 router.delete("/:id", async (req, res) => {

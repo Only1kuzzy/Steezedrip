@@ -43,9 +43,16 @@ export async function initDb() {
         colors JSONB DEFAULT '[]'::jsonb,
         sizes JSONB DEFAULT '[]'::jsonb,
         active BOOLEAN DEFAULT TRUE,
+        sold_out BOOLEAN DEFAULT FALSE,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
+    `);
+
+    // Safely migrate existing products table with sold_out column
+    await client.query(`
+      ALTER TABLE products
+        ADD COLUMN IF NOT EXISTS sold_out BOOLEAN DEFAULT FALSE;
     `);
 
     // Orders table for Paystack & Crypto (NOWPayments) payments
