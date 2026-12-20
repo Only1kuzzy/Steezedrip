@@ -876,6 +876,7 @@ function CheckoutModal({ cart, onClose, onBack, onClearCart }) {
           cart,
           amountNGN: subtotalNGN,
           amountUSD: subtotalUSD,
+          returnUrl: window.location.origin,
         }),
       });
 
@@ -1567,12 +1568,43 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const orderStatus = params.get("order");
-    const orderRef = params.get("ref");
+    const paystackRef = params.get("reference") || params.get("trxref");
+    const orderRef = params.get("ref") || paystackRef;
     const npId = params.get("NP_id");
 
-    if (!orderStatus) return;
+    if (!orderStatus && !paystackRef) return;
 
     window.history.replaceState({}, "", window.location.pathname);
+
+    // Handle Paystack redirect back (?order=paystack&trxref=...&reference=...)
+    if ((orderStatus === "paystack" || (!orderStatus && paystackRef)) && paystackRef) {
+      setOrderBanner({
+        status: "pending",
+        ref: paystackRef,
+        detail: "Confirming your Paystack payment...",
+      });
+
+      fetch(`${BACKEND_URL}/api/payments/verify/${encodeURIComponent(paystackRef)}`)
+        .then((res) => res.json())
+        .then((data) => {
+          if (data.verified) {
+            setOrderBanner({ status: "success", ref: paystackRef });
+            setCart([]);
+          } else if (data.status === "abandoned") {
+            setOrderBanner({ status: "cancelled", ref: paystackRef });
+          } else {
+            setOrderBanner({ status: "failed", ref: paystackRef });
+          }
+        })
+        .catch(() => {
+          setOrderBanner({
+            status: "pending",
+            ref: paystackRef,
+            detail: "We could not verify immediately — check back or contact us on WhatsApp with your reference.",
+          });
+        });
+      return;
+    }
 
     if (orderStatus === "crypto" && orderRef) {
       setOrderBanner({

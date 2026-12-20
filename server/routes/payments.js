@@ -224,7 +224,7 @@ async function findSoldOutCartItems(cart) {
 // POST /api/payments/initialize (Paystack)
 router.post("/initialize", async (req, res) => {
   try {
-    const { name, email, phone, address, cart, amountNGN, amountUSD } = req.body;
+    const { name, email, phone, address, cart, amountNGN, amountUSD, returnUrl } = req.body;
 
     if (!email || !amountNGN || !cart || cart.length === 0) {
       return res.status(400).json({
@@ -258,12 +258,14 @@ router.post("/initialize", async (req, res) => {
 
     // Call Paystack API to initialize transaction
     if (hasPaystack) {
+      const frontendOrigin = resolveSafeFrontendOrigin(returnUrl || req.headers.origin);
       const response = await axios.post(
         "https://api.paystack.co/transaction/initialize",
         {
           email,
           amount: Math.round(Number(amountNGN) * 100), // Paystack expects kobo
           reference,
+          callback_url: `${frontendOrigin}/?order=paystack`,
           metadata: {
             customer_name: name,
             customer_phone: phone,
@@ -321,10 +323,22 @@ router.get("/verify/:reference", async (req, res) => {
       const data = response.data.data;
       if (data.status === "success") {
         await markOrderPaid(reference, { channel: data.channel });
-        return res.json({ success: true, verified: true, data });
+        return res.json({
+          success: true,
+          verified: true,
+          status: data.status,
+          channel: data.channel,
+          reference,
+          data,
+        });
       }
 
-      return res.json({ success: false, verified: false, status: data.status });
+      return res.json({
+        success: false,
+        verified: false,
+        status: data.status,
+        reference,
+      });
     }
 
     // Mock verify for demo mode
@@ -337,21 +351,40 @@ router.get("/verify/:reference", async (req, res) => {
 });
 
 // POST /api/payments/webhook - Secure Webhook from Paystack
-router.post("/webhook", express.raw({ type: "application/json" }), async (req, res) => {
+router.post("/webhook", async (req, res) => {
   try {
     if (!hasPaystack) return res.sendStatus(200);
 
-    const hash = crypto
-      .createHmac("sha512", PAYSTACK_SECRET)
-      .update(req.body)
-      .digest("hex");
+    const signature = req.headers["x-paystack-signature"];
+    if (typeof signature !== "string" || !/^[a-f0-9]{128}$/i.test(signature.trim())) {
+      return res.status(400).send("Missing or invalid signature");
+    }
 
-    if (hash !== req.headers["x-paystack-signature"]) {
+    const rawPayload = req.rawBody
+      ? req.rawBody
+      : Buffer.isBuffer(req.body)
+      ? req.body
+      : Buffer.from(JSON.stringify(req.body || {}));
+
+    const expectedBuf = crypto
+      .createHmac("sha512", PAYSTACK_SECRET)
+      .update(rawPayload)
+      .digest();
+    const receivedBuf = Buffer.from(signature.trim(), "hex");
+
+    if (
+      receivedBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(receivedBuf, expectedBuf)
+    ) {
       return res.status(400).send("Invalid signature");
     }
 
-    const event = JSON.parse(req.body.toString());
-    if (event.event === "charge.success") {
+    const event =
+      req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)
+        ? req.body
+        : JSON.parse(rawPayload.toString("utf8"));
+
+    if (event.event === "charge.success" && event.data?.reference) {
       const ref = event.data.reference;
       console.log(`💰 Paystack Webhook: Payment confirmed for order ${ref}`);
       await markOrderPaid(ref, { channel: event.data.channel });

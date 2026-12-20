@@ -78,6 +78,8 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
   // Orders State
   const [orders, setOrders] = useState([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
+  const [verifyingRef, setVerifyingRef] = useState(null);
+  const [ordersFeedback, setOrdersFeedback] = useState(null);
 
   // System Health
   const [systemHealth, setSystemHealth] = useState(null);
@@ -305,6 +307,39 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
       console.warn("Failed to load orders:", err);
     } finally {
       setLoadingOrders(false);
+    }
+  };
+
+  // Re-check a pending order directly against Paystack or NOWPayments
+  const handleVerifyOrder = async (ord) => {
+    setVerifyingRef(ord.reference);
+    setOrdersFeedback(null);
+    try {
+      const endpoint =
+        ord.payment_gateway === "nowpayments"
+          ? `${BACKEND_URL}/api/payments/crypto/verify/${encodeURIComponent(ord.reference)}`
+          : `${BACKEND_URL}/api/payments/verify/${encodeURIComponent(ord.reference)}`;
+      const res = await fetch(endpoint);
+      const data = await res.json();
+      await loadOrders();
+      if (data.verified) {
+        setOrdersFeedback({
+          type: "success",
+          text: `Order ${ord.reference} confirmed as PAID${data.channel ? ` (${data.channel})` : ""}!`,
+        });
+      } else {
+        setOrdersFeedback({
+          type: "error",
+          text: `Order ${ord.reference} is not paid yet (gateway status: ${data.status || "pending"}).`,
+        });
+      }
+    } catch (err) {
+      setOrdersFeedback({
+        type: "error",
+        text: `Failed to verify ${ord.reference}: ${err.message}`,
+      });
+    } finally {
+      setVerifyingRef(null);
     }
   };
 
@@ -1488,6 +1523,12 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                   </button>
                 </div>
 
+                {ordersFeedback && (
+                  <div className={`admin-alert ${ordersFeedback.type}`}>
+                    {ordersFeedback.text}
+                  </div>
+                )}
+
                 {loadingOrders ? (
                   <p className="admin-hint">Loading customer orders...</p>
                 ) : orders.length === 0 ? (
@@ -1582,6 +1623,22 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                                     ? `CRYPTO${ord.crypto_currency ? ` · ${ord.crypto_currency}` : ""}`
                                     : ord.paystack_channel || "PAYSTACK"}
                                 </div>
+                                {ord.paid_at && (
+                                  <div style={{ fontSize: "10px", opacity: 0.6, marginTop: "2px" }}>
+                                    Paid {new Date(ord.paid_at).toLocaleString()}
+                                  </div>
+                                )}
+                                {ord.status !== "paid" && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline btn-sm"
+                                    style={{ marginTop: "6px", padding: "3px 8px", fontSize: "10px" }}
+                                    disabled={verifyingRef === ord.reference}
+                                    onClick={() => handleVerifyOrder(ord)}
+                                  >
+                                    {verifyingRef === ord.reference ? "Checking..." : "Verify"}
+                                  </button>
+                                )}
                               </td>
                               <td style={{ maxWidth: "180px", fontSize: "12px" }}>
                                 {ord.delivery_address || "—"}
@@ -1677,9 +1734,9 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                       </p>
                     </div>
                     <div className="step-item">
-                      <strong>2. Paystack API Keys</strong>
+                      <strong>2. Paystack API Keys &amp; Webhook</strong>
                       <p>
-                        Log in to Paystack Dashboard → Settings → API Keys & Webhooks. Copy your <code>Secret Key</code> and put it in <code>server/.env</code> as <code>PAYSTACK_SECRET_KEY</code>.
+                        Log in to Paystack Dashboard → Settings → API Keys &amp; Webhooks. Copy your <code>Secret Key</code> into <code>server/.env</code> as <code>PAYSTACK_SECRET_KEY</code>, and set your <strong>Webhook URL</strong> to <code>https://steezedrip.onrender.com/api/payments/webhook</code> so payments confirm automatically even if a customer closes their tab.
                       </p>
                     </div>
                     <div className="step-item">

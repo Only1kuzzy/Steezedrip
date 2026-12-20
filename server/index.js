@@ -54,8 +54,14 @@ app.use("/api/payments/crypto/initialize", paymentLimiter);
 // Enable CORS for frontend
 app.use(cors());
 
-// Parse JSON bodies
-app.use(express.json());
+// Parse JSON bodies (preserve rawBody for Paystack webhook HMAC verification)
+app.use(
+  express.json({
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true }));
 
 // Health Check
