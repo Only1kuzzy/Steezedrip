@@ -813,7 +813,6 @@ function CheckoutModal({ cart, onClose, onBack, onClearCart }) {
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [orderReceipt, setOrderReceipt] = useState(null);
-  const [copiedRef, setCopiedRef] = useState(false);
 
   const subtotalNGN = cart.reduce((s, i) => s + i.priceNGN * i.qty, 0);
   const subtotalUSD = cart.reduce((s, i) => s + i.priceUSD * i.qty, 0);
@@ -989,98 +988,7 @@ function CheckoutModal({ cart, onClose, onBack, onClearCart }) {
 
   // Order Confirmed Screen
   if (orderReceipt) {
-    return (
-      <div className="overlay-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-        <div className="pm-card checkout" style={{ maxWidth: "520px" }}>
-          <button className="pm-close" onClick={onClose} aria-label="Close">✕</button>
-          <div className="pm-details" style={{ width: "100%", textAlign: "center", padding: "10px 0" }}>
-            <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: "52px", height: "52px", borderRadius: "50%", background: "var(--gold-glow)", border: "1px solid var(--gold)", color: "var(--gold)", margin: "0 auto 12px auto" }}>
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
-                <polyline points="22 4 12 14.01 9 11.01"></polyline>
-              </svg>
-            </div>
-            <span className="eyebrow">Payment Confirmed</span>
-            <h3 className="pm-name" style={{ margin: "8px 0 16px" }}>Order Placed Successfully!</h3>
-
-            <div className="checkout-summary" style={{ textAlign: "left", marginBottom: "20px" }}>
-              <div className="checkout-row" style={{ alignItems: "center" }}>
-                <span>Order Reference</span>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <strong style={{ fontFamily: "monospace", color: "var(--gold)", fontSize: "13px" }}>{orderReceipt.reference}</strong>
-                  <button
-                    type="button"
-                    className="btn-copy"
-                    onClick={() => {
-                      if (navigator.clipboard) {
-                        navigator.clipboard.writeText(orderReceipt.reference);
-                      }
-                      setCopiedRef(true);
-                      setTimeout(() => setCopiedRef(false), 2000);
-                    }}
-                    title="Copy reference code"
-                    style={{
-                      background: "var(--bg-soft)",
-                      border: "1px solid var(--line)",
-                      borderRadius: "4px",
-                      padding: "4px 8px",
-                      fontSize: "11px",
-                      fontWeight: 600,
-                      letterSpacing: "0.08em",
-                      cursor: "pointer",
-                      color: "var(--text)",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "4px"
-                    }}
-                  >
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-                    </svg>
-                    {copiedRef ? "COPIED" : "COPY"}
-                  </button>
-                </div>
-              </div>
-              <div className="checkout-row">
-                <span>Customer</span>
-                <span>{orderReceipt.name} ({orderReceipt.email})</span>
-              </div>
-              <div className="checkout-row total">
-                <span>Total Paid</span>
-                <span>
-                  {orderReceipt.gateway === "nowpayments"
-                    ? `${formatUSD(orderReceipt.amountUSD)} (${formatNGN(orderReceipt.amountNGN)})`
-                    : formatNGN(orderReceipt.amountNGN)}
-                </span>
-              </div>
-            </div>
-
-            {orderReceipt.demoMode && (
-              <p className="admin-hint" style={{ color: "var(--gold)", marginBottom: "16px", fontSize: "12px" }}>
-                {orderReceipt.gateway === "nowpayments"
-                  ? "✓ Recorded in database in Test Mode. Add NOWPAYMENTS_API_KEY in server/.env to accept live crypto payments."
-                  : "✓ Recorded in database in Test Mode. Add Paystack Live Keys to take real payments."}
-              </p>
-            )}
-
-            <div className="pm-actions">
-              <a
-                className="btn btn-wa"
-                style={{ width: "100%", justifyContent: "center" }}
-                href={waLink(`Hi SteezeDrip, I just completed order ${orderReceipt.reference} (${formatNGN(orderReceipt.amountNGN)}).`)}
-                target="_blank" rel="noopener noreferrer"
-              >
-                Track Order On WhatsApp →
-              </a>
-              <button className="btn btn-outline" style={{ width: "100%", justifyContent: "center" }} onClick={onClose}>
-                Continue Shopping
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+    return <OrderConfirmedModal receipt={orderReceipt} onClose={onClose} />;
   }
 
   return (
@@ -1266,6 +1174,158 @@ function CheckoutModal({ cart, onClose, onBack, onClearCart }) {
   );
 }
 
+/* ---------- order confirmed modal ---------- */
+
+function OrderConfirmedModal({ receipt, onClose }) {
+  const [copiedRef, setCopiedRef] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const items = Array.isArray(receipt.items) ? receipt.items : [];
+  const isCrypto = receipt.gateway === "nowpayments";
+  const paymentLabel = isCrypto
+    ? `Crypto${receipt.cryptoCurrency ? ` (${String(receipt.cryptoCurrency).toUpperCase()})` : " (NOWPayments)"}`
+    : `Paystack${receipt.channel ? ` (${String(receipt.channel).toUpperCase()})` : ""}`;
+  const formattedTotal = isCrypto && Number(receipt.amountUSD) > 0
+    ? `${formatUSD(Number(receipt.amountUSD))}${Number(receipt.amountNGN) > 0 ? ` (${formatNGN(Number(receipt.amountNGN))})` : ""}`
+    : formatNGN(Number(receipt.amountNGN) || 0);
+
+  return (
+    <div className="overlay-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="pm-card checkout" style={{ maxWidth: "540px" }}>
+        <button className="pm-close" onClick={onClose} aria-label="Close">✕</button>
+        <div className="pm-details" style={{ width: "100%", textAlign: "center", padding: "10px 0" }}>
+          <div
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: "56px",
+              height: "56px",
+              borderRadius: "50%",
+              background: "var(--gold-glow)",
+              border: "2px solid var(--gold)",
+              color: "var(--gold)",
+              margin: "0 auto 14px auto",
+            }}
+          >
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+              <polyline points="22 4 12 14.01 9 11.01"></polyline>
+            </svg>
+          </div>
+          <span className="eyebrow">Payment Verified</span>
+          <h3 className="pm-name" style={{ margin: "8px 0 6px" }}>Order Confirmed!</h3>
+          <p className="pm-note" style={{ margin: "0 auto 18px", maxWidth: "380px" }}>
+            Thank you for shopping with SteezeDrip. Your payment has been confirmed and we are preparing your pieces.
+          </p>
+
+          <div className="checkout-summary" style={{ textAlign: "left", marginBottom: "20px" }}>
+            <div className="checkout-row" style={{ alignItems: "center" }}>
+              <span>Order Reference</span>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <strong style={{ fontFamily: "monospace", color: "var(--gold)", fontSize: "13px" }}>
+                  {receipt.reference}
+                </strong>
+                <button
+                  type="button"
+                  className="btn-copy"
+                  onClick={() => {
+                    if (navigator.clipboard) {
+                      navigator.clipboard.writeText(receipt.reference);
+                    }
+                    setCopiedRef(true);
+                    setTimeout(() => setCopiedRef(false), 2000);
+                  }}
+                  title="Copy reference code"
+                  style={{
+                    background: "var(--bg-soft)",
+                    border: "1px solid var(--line)",
+                    borderRadius: "4px",
+                    padding: "4px 8px",
+                    fontSize: "11px",
+                    fontWeight: 600,
+                    letterSpacing: "0.08em",
+                    cursor: "pointer",
+                    color: "var(--text)",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "4px",
+                  }}
+                >
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                  </svg>
+                  {copiedRef ? "COPIED" : "COPY"}
+                </button>
+              </div>
+            </div>
+            {(receipt.name || receipt.email) && (
+              <div className="checkout-row">
+                <span>Customer</span>
+                <span>
+                  {receipt.name || "Customer"}
+                  {receipt.email ? ` (${receipt.email})` : ""}
+                </span>
+              </div>
+            )}
+            <div className="checkout-row">
+              <span>Payment Method</span>
+              <span style={{ fontWeight: 600, color: "var(--text)" }}>{paymentLabel}</span>
+            </div>
+            {items.length > 0 && (
+              <div style={{ borderTop: "1px dashed var(--line)", paddingTop: "8px", marginTop: "4px", display: "flex", flexDirection: "column", gap: "6px" }}>
+                {items.map((item, idx) => (
+                  <div className="checkout-row" key={item.id || `${item.name}-${idx}`}>
+                    <span>
+                      {item.qty || 1}× {item.name}
+                      {item.size ? ` — ${item.size}` : ""}
+                      {item.color ? `, ${item.color}` : ""}
+                    </span>
+                    <span>{formatNGN((Number(item.priceNGN) || 0) * (Number(item.qty) || 1))}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="checkout-row total">
+              <span>Total Paid</span>
+              <span>{formattedTotal}</span>
+            </div>
+          </div>
+
+          {receipt.demoMode && (
+            <p className="admin-hint" style={{ color: "var(--gold)", marginBottom: "16px", fontSize: "12px" }}>
+              {isCrypto
+                ? "✓ Recorded in database in Test Mode. Add NOWPAYMENTS_API_KEY in server/.env to accept live crypto payments."
+                : "✓ Recorded in database in Test Mode. Add Paystack Live Keys to take real payments."}
+            </p>
+          )}
+
+          <div className="pm-actions">
+            <a
+              className="btn btn-wa"
+              style={{ width: "100%", justifyContent: "center" }}
+              href={waLink(`Hi SteezeDrip, my order ${receipt.reference} (${formattedTotal}) is confirmed — please keep me updated on delivery!`)}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Track Order On WhatsApp →
+            </a>
+            <button className="btn btn-outline" style={{ width: "100%", justifyContent: "center" }} onClick={onClose}>
+              Continue Shopping
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ---------- search modal ---------- */
 
 function SearchModal({ isOpen, onClose, collection, onSelectProduct }) {
@@ -1385,6 +1445,7 @@ export default function App() {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [activeFilter, setActiveFilter] = useState("all");
   const [orderBanner, setOrderBanner] = useState(null);
+  const [confirmedOrder, setConfirmedOrder] = useState(null);
   const [toast, setToast] = useState(null);
   const toastTimeoutRef = useRef(null);
 
@@ -1589,6 +1650,16 @@ export default function App() {
         .then((data) => {
           if (data.verified) {
             setOrderBanner({ status: "success", ref: paystackRef });
+            setConfirmedOrder(
+              data.order || {
+                reference: paystackRef,
+                gateway: "paystack",
+                channel: data.channel || null,
+                amountNGN: 0,
+                amountUSD: 0,
+                items: [],
+              }
+            );
             setCart([]);
           } else if (data.status === "abandoned") {
             setOrderBanner({ status: "cancelled", ref: paystackRef });
@@ -1619,6 +1690,16 @@ export default function App() {
         .then((data) => {
           if (data.verified) {
             setOrderBanner({ status: "success", ref: orderRef });
+            setConfirmedOrder(
+              data.order || {
+                reference: orderRef,
+                gateway: "nowpayments",
+                cryptoCurrency: data.payCurrency || null,
+                amountNGN: 0,
+                amountUSD: 0,
+                items: [],
+              }
+            );
             setCart([]);
           } else if (data.pendingConfirmation) {
             setOrderBanner({
@@ -4294,6 +4375,12 @@ export default function App() {
           onClose={() => { setCheckoutOpen(false); setCartOpen(false); }}
           onBack={() => setCheckoutOpen(false)}
           onClearCart={() => setCart([])}
+        />
+      )}
+      {confirmedOrder && (
+        <OrderConfirmedModal
+          receipt={confirmedOrder}
+          onClose={() => setConfirmedOrder(null)}
         />
       )}
 

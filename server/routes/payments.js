@@ -306,6 +306,34 @@ router.post("/initialize", async (req, res) => {
   }
 });
 
+function formatOrderForReceipt(order) {
+  if (!order) return null;
+  let items = [];
+  if (Array.isArray(order.items)) {
+    items = order.items;
+  } else if (typeof order.items === "string") {
+    try {
+      items = JSON.parse(order.items);
+    } catch (_) {
+      items = [];
+    }
+  }
+  return {
+    reference: order.reference,
+    name: order.customer_name || "Customer",
+    email: order.customer_email || "",
+    phone: order.customer_phone || "",
+    address: order.delivery_address || "",
+    items,
+    amountNGN: Number(order.amount_ngn) || 0,
+    amountUSD: Number(order.amount_usd) || 0,
+    gateway: order.payment_gateway || "paystack",
+    channel: order.paystack_channel || null,
+    cryptoCurrency: order.crypto_currency || null,
+    paidAt: order.paid_at || new Date().toISOString(),
+  };
+}
+
 // GET /api/payments/verify/:reference (Paystack)
 router.get("/verify/:reference", async (req, res) => {
   const { reference } = req.params;
@@ -323,12 +351,14 @@ router.get("/verify/:reference", async (req, res) => {
       const data = response.data.data;
       if (data.status === "success") {
         await markOrderPaid(reference, { channel: data.channel });
+        const order = await findOrderByReference(reference);
         return res.json({
           success: true,
           verified: true,
           status: data.status,
           channel: data.channel,
           reference,
+          order: formatOrderForReceipt(order),
           data,
         });
       }
@@ -343,7 +373,14 @@ router.get("/verify/:reference", async (req, res) => {
 
     // Mock verify for demo mode
     await markOrderPaid(reference, { channel: "demo" });
-    return res.json({ success: true, verified: true, demoMode: true, reference });
+    const order = await findOrderByReference(reference);
+    return res.json({
+      success: true,
+      verified: true,
+      demoMode: true,
+      reference,
+      order: formatOrderForReceipt(order),
+    });
   } catch (err) {
     console.error("Paystack Verify Error:", err.response?.data || err.message);
     res.status(500).json({ success: false, error: err.message });
@@ -534,6 +571,7 @@ router.get("/crypto/verify/:reference", async (req, res) => {
         status: "finished",
         payCurrency: order.crypto_currency,
         reference,
+        order: formatOrderForReceipt(order),
       });
     }
 
@@ -544,6 +582,7 @@ router.get("/crypto/verify/:reference", async (req, res) => {
         channel: "crypto:demo",
         cryptoCurrency: order.crypto_currency || "usdttrc20",
       });
+      const updatedOrder = await findOrderByReference(reference);
       return res.json({
         success: true,
         verified: true,
@@ -551,6 +590,7 @@ router.get("/crypto/verify/:reference", async (req, res) => {
         status: "finished",
         payCurrency: order.crypto_currency || "usdttrc20",
         reference,
+        order: formatOrderForReceipt(updatedOrder),
       });
     }
 
@@ -589,12 +629,14 @@ router.get("/crypto/verify/:reference", async (req, res) => {
             cryptoCurrency: payCurrency,
             externalId: extId,
           });
+          const updatedOrder = await findOrderByReference(reference);
           return res.json({
             success: true,
             verified: true,
             status: payStatus,
             payCurrency,
             reference,
+            order: formatOrderForReceipt(updatedOrder),
           });
         }
 
