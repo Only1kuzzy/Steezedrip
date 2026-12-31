@@ -430,6 +430,68 @@ function parseProductsCSV(csvText) {
 const formatNGN = (n) => `₦${n.toLocaleString("en-NG")}`;
 const formatUSD = (n) => `$${n.toLocaleString("en-US")}`;
 
+// Compute effective price on client so expired discounts revert immediately even if a tab stays open
+function resolveProductPricing(item, nowMs = Date.now()) {
+  const originalNGN = Number(item?.originalPriceNGN ?? item?.priceNGN ?? 60000);
+  const originalUSD = Number(item?.originalPriceUSD ?? item?.priceUSD ?? 45);
+  const discNGN =
+    item?.discountPriceNGN !== undefined && item?.discountPriceNGN !== null && item?.discountPriceNGN !== ""
+      ? Number(item.discountPriceNGN)
+      : null;
+  const discUSD =
+    item?.discountPriceUSD !== undefined && item?.discountPriceUSD !== null && item?.discountPriceUSD !== ""
+      ? Number(item.discountPriceUSD)
+      : null;
+  const startsAt = item?.discountStartsAt ? new Date(item.discountStartsAt).getTime() : null;
+  const endsAt = item?.discountEndsAt ? new Date(item.discountEndsAt).getTime() : null;
+
+  const hasValidDiscount =
+    (Number.isFinite(discNGN) && discNGN > 0 && discNGN < originalNGN) ||
+    (Number.isFinite(discUSD) && discUSD > 0 && discUSD < originalUSD);
+  const started = !startsAt || Number.isNaN(startsAt) || nowMs >= startsAt;
+  const notExpired = !endsAt || Number.isNaN(endsAt) || nowMs < endsAt;
+  const isOnSale = Boolean(hasValidDiscount && started && notExpired);
+
+  const priceNGN =
+    isOnSale && Number.isFinite(discNGN) && discNGN > 0 && discNGN < originalNGN
+      ? discNGN
+      : originalNGN;
+  const priceUSD =
+    isOnSale && Number.isFinite(discUSD) && discUSD > 0 && discUSD < originalUSD
+      ? discUSD
+      : isOnSale && Number.isFinite(discNGN) && discNGN > 0 && originalNGN > 0
+      ? Math.max(1, Math.round(originalUSD * (discNGN / originalNGN)))
+      : originalUSD;
+
+  const discountPercent =
+    isOnSale && originalNGN > 0 && priceNGN < originalNGN
+      ? Math.round(((originalNGN - priceNGN) / originalNGN) * 100)
+      : isOnSale && originalUSD > 0 && priceUSD < originalUSD
+      ? Math.round(((originalUSD - priceUSD) / originalUSD) * 100)
+      : 0;
+
+  return {
+    priceNGN,
+    priceUSD,
+    originalNGN,
+    originalUSD,
+    isOnSale,
+    discountPercent,
+    endsAt: endsAt && !Number.isNaN(endsAt) ? endsAt : null,
+  };
+}
+
+function formatSaleTimeLeft(endsAtMs, nowMs = Date.now()) {
+  if (!endsAtMs || endsAtMs <= nowMs) return "";
+  const diffMs = endsAtMs - nowMs;
+  const days = Math.floor(diffMs / (24 * 60 * 60 * 1000));
+  const hours = Math.floor((diffMs % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));
+  const mins = Math.floor((diffMs % (60 * 60 * 1000)) / (60 * 1000));
+  if (days > 0) return `${days}d ${hours}h left`;
+  if (hours > 0) return `${hours}h ${mins}m left`;
+  return `${Math.max(1, mins)}m left`;
+}
+
 const LOOKBOOK = [
   { title: "2 FLY", note: "NEW DROP", img: "https://i.imgur.com/m3hnO9M.jpeg", pos: "center 20%", productId: "2-fly" },
   { title: "GOD'S PLAN", note: "NEW DROP", img: "https://i.imgur.com/YiEDcaS.jpeg", pos: "center 20%", productId: "god-s-plan" },
@@ -549,6 +611,7 @@ function Toast({ toast, onClose }) {
 
 function ProductCard({ item, onSelect }) {
   const isSoldOut = Boolean(item.soldOut);
+  const pricing = resolveProductPricing(item);
   return (
     <Reveal key={item.id || item.name}>
       <TiltCard>
@@ -561,6 +624,10 @@ function ProductCard({ item, onSelect }) {
           <div className="swatch">
             {isSoldOut ? (
               <span className="card-tag sold-out-tag">SOLD OUT</span>
+            ) : pricing.isOnSale ? (
+              <span className="card-tag sale-tag">
+                {pricing.discountPercent > 0 ? `-${pricing.discountPercent}% SALE` : "SALE"}
+              </span>
             ) : (
               item.tag && <span className="card-tag">{item.tag}</span>
             )}
@@ -587,12 +654,13 @@ function ProductCard({ item, onSelect }) {
           <h3 className="product-name">{item.name}</h3>
           <div className="price-row">
             <span className="primary">
-              {item.priceN || (item.priceNGN ? formatNGN(item.priceNGN) : "₦60,000")}
+              {formatNGN(pricing.priceNGN)}
+              {pricing.isOnSale && !isSoldOut && (
+                <span className="price-strike">{formatNGN(pricing.originalNGN)}</span>
+              )}
             </span>
             <span className="secondary">
-              {isSoldOut
-                ? "SOLD OUT"
-                : item.priceD || (item.priceUSD ? formatUSD(item.priceUSD) : "$45")}
+              {isSoldOut ? "SOLD OUT" : formatUSD(pricing.priceUSD)}
             </span>
           </div>
         </div>
@@ -617,6 +685,8 @@ function ProductModal({ product, onClose, onAddToCart }) {
   const [added, setAdded] = useState(false);
 
   const currentImg = gallery[activeImg] || gallery[0] || { src: HERO_IMG, pos: "center 20%", label: product.name };
+  const pricing = resolveProductPricing(product);
+  const saleCountdown = pricing.isOnSale ? formatSaleTimeLeft(pricing.endsAt) : "";
 
   useEffect(() => {
     const onKey = (e) => e.key === "Escape" && onClose();
@@ -638,6 +708,10 @@ function ProductModal({ product, onClose, onAddToCart }) {
           <img src={currentImg.src} alt={`${product.name} — ${currentImg.label || ""}`} style={{ objectPosition: currentImg.pos || "center 20%" }} />
           {product.soldOut ? (
             <span className="card-tag sold-out-tag">SOLD OUT</span>
+          ) : pricing.isOnSale ? (
+            <span className="card-tag sale-tag">
+              {pricing.discountPercent > 0 ? `-${pricing.discountPercent}% SALE` : "SALE"}
+            </span>
           ) : (
             product.tag && <span className="card-tag">{product.tag}</span>
           )}
@@ -660,8 +734,16 @@ function ProductModal({ product, onClose, onAddToCart }) {
           <span className="product-cat">{product.cat}</span>
           <h3 className="pm-name">{product.name}</h3>
           <div className="price-row" style={{ marginTop: 4 }}>
-            <span className="primary">{formatNGN(product.priceNGN)}</span>
-            <span className="secondary">{formatUSD(product.priceUSD)}</span>
+            <span className="primary">
+              {formatNGN(pricing.priceNGN)}
+              {pricing.isOnSale && !product.soldOut && (
+                <span className="price-strike">{formatNGN(pricing.originalNGN)}</span>
+              )}
+            </span>
+            <span className="secondary">
+              {formatUSD(pricing.priceUSD)}
+              {pricing.isOnSale && saleCountdown ? ` · ${saleCountdown}` : ""}
+            </span>
           </div>
           <p className="pm-desc">{product.desc}</p>
 
@@ -1745,11 +1827,16 @@ export default function App() {
       });
       return;
     }
+    const pricing = resolveProductPricing(product);
     setCart((prev) => {
       const id = `${product.id}__${size}__${color}`;
       const existing = prev.find((i) => i.id === id);
       if (existing) {
-        return prev.map((i) => (i.id === id ? { ...i, qty: i.qty + qty } : i));
+        return prev.map((i) =>
+          i.id === id
+            ? { ...i, qty: i.qty + qty, priceNGN: pricing.priceNGN, priceUSD: pricing.priceUSD }
+            : i
+        );
       }
       return [
         ...prev,
@@ -1760,8 +1847,8 @@ export default function App() {
           size,
           color,
           qty,
-          priceNGN: product.priceNGN,
-          priceUSD: product.priceUSD,
+          priceNGN: pricing.priceNGN,
+          priceUSD: pricing.priceUSD,
           img: product.img,
           pos: product.pos,
         },
@@ -2307,6 +2394,18 @@ export default function App() {
         .card-tag.sold-out-tag{
           background:#0D0D0D; color:#FFFFFF; border-color:var(--primary);
           letter-spacing:0.18em;
+        }
+        .card-tag.sale-tag{
+          background:#6E141A; color:#FFFFFF; border-color:#4A0A0E;
+          letter-spacing:0.14em;
+        }
+        .price-strike{
+          font-family:'Work Sans', sans-serif;
+          font-size:13px;
+          font-weight:500;
+          color:#8a8275;
+          text-decoration:line-through;
+          margin-left:8px;
         }
         .product-card.is-sold-out .swatch img{
           opacity:0.68;

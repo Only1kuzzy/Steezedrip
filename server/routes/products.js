@@ -144,16 +144,90 @@ async function uploadToCloudinary(fileBuffer, mimeType) {
   });
 }
 
+// Helper: parse nullable number
+function parseNullableNumber(val) {
+  if (val === undefined || val === null || val === "" || val === "null") return null;
+  const num = Number(val);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+// Helper: parse nullable ISO timestamp
+function parseNullableDate(val) {
+  if (val === undefined || val === null || val === "" || val === "null") return null;
+  const d = new Date(val);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+// Helper: compute live effective pricing (auto-reverts when discountEndsAt passes)
+export function applyProductPricing(product, nowMs = Date.now()) {
+  const originalNGN = Number(product.originalPriceNGN ?? product.priceNGN ?? 60000);
+  const originalUSD = Number(product.originalPriceUSD ?? product.priceUSD ?? 45);
+  const discNGN = parseNullableNumber(product.discountPriceNGN);
+  const discUSD = parseNullableNumber(product.discountPriceUSD);
+  const startsAt = product.discountStartsAt || null;
+  const endsAt = product.discountEndsAt || null;
+
+  const hasValidDiscountPrice =
+    (discNGN !== null && discNGN < originalNGN) ||
+    (discUSD !== null && discUSD < originalUSD);
+
+  const started = !startsAt || nowMs >= new Date(startsAt).getTime();
+  const notExpired = !endsAt || nowMs < new Date(endsAt).getTime();
+  const isOnSale = Boolean(hasValidDiscountPrice && started && notExpired);
+  const isDiscountScheduled = Boolean(
+    hasValidDiscountPrice && startsAt && nowMs < new Date(startsAt).getTime()
+  );
+
+  const effectiveNGN =
+    isOnSale && discNGN !== null && discNGN < originalNGN ? discNGN : originalNGN;
+  const effectiveUSD =
+    isOnSale && discUSD !== null && discUSD < originalUSD
+      ? discUSD
+      : isOnSale && discNGN !== null && discNGN < originalNGN && originalNGN > 0
+      ? Math.max(1, Math.round(originalUSD * (discNGN / originalNGN)))
+      : originalUSD;
+
+  const discountPercent =
+    isOnSale && originalNGN > 0 && effectiveNGN < originalNGN
+      ? Math.round(((originalNGN - effectiveNGN) / originalNGN) * 100)
+      : isOnSale && originalUSD > 0 && effectiveUSD < originalUSD
+      ? Math.round(((originalUSD - effectiveUSD) / originalUSD) * 100)
+      : 0;
+
+  return {
+    ...product,
+    originalPriceNGN: originalNGN,
+    originalPriceUSD: originalUSD,
+    discountPriceNGN: discNGN,
+    discountPriceUSD: discUSD,
+    discountStartsAt: startsAt,
+    discountEndsAt: endsAt,
+    isOnSale,
+    isDiscountScheduled,
+    discountPercent,
+    priceNGN: effectiveNGN,
+    priceUSD: effectiveUSD,
+    priceN: `₦${effectiveNGN.toLocaleString("en-NG")}`,
+    priceD: `$${effectiveUSD.toLocaleString("en-US")}`,
+    originalPriceN: `₦${originalNGN.toLocaleString("en-NG")}`,
+    originalPriceD: `$${originalUSD.toLocaleString("en-US")}`,
+  };
+}
+
 // Helper: map a database product row into the frontend schema
 function mapProductRow(r) {
-  return {
+  return applyProductPricing({
     id: r.id,
     name: r.name,
     cat: r.cat,
+    originalPriceNGN: Number(r.price_ngn),
+    originalPriceUSD: Number(r.price_usd),
     priceNGN: Number(r.price_ngn),
     priceUSD: Number(r.price_usd),
-    priceN: `₦${Number(r.price_ngn).toLocaleString("en-NG")}`,
-    priceD: `$${Number(r.price_usd).toLocaleString("en-US")}`,
+    discountPriceNGN: parseNullableNumber(r.discount_price_ngn),
+    discountPriceUSD: parseNullableNumber(r.discount_price_usd),
+    discountStartsAt: r.discount_starts_at ? new Date(r.discount_starts_at).toISOString() : null,
+    discountEndsAt: r.discount_ends_at ? new Date(r.discount_ends_at).toISOString() : null,
     tag: r.tag,
     category: r.category,
     img: r.img,
@@ -164,7 +238,7 @@ function mapProductRow(r) {
     sizes: Array.isArray(r.sizes) ? r.sizes : [],
     active: r.active,
     soldOut: Boolean(r.sold_out),
-  };
+  });
 }
 
 // Helper: fetch all products for sheet backup
@@ -268,11 +342,7 @@ router.get("/", async (req, res) => {
     const items = (includeInactive
       ? fallbackProducts
       : fallbackProducts.filter((p) => p.active !== false)
-    ).map((p) => ({
-      ...p,
-      priceN: p.priceN || `₦${Number(p.priceNGN || 60000).toLocaleString("en-NG")}`,
-      priceD: p.priceD || `$${Number(p.priceUSD || 45).toLocaleString("en-US")}`,
-    }));
+    ).map((p) => applyProductPricing(p));
 
     return res.json({ success: true, count: items.length, products: items, source: "fallback" });
   } catch (err) {
@@ -472,6 +542,10 @@ router.put(
         sizes,
         active,
         soldOut,
+        discountPriceNGN,
+        discountPriceUSD,
+        discountStartsAt,
+        discountEndsAt,
         pos,
         existingImages,
         mainImageUrl,
@@ -570,17 +644,38 @@ router.put(
         ? (typeof sizes === "string" ? JSON.parse(sizes) : sizes)
         : currentProduct.sizes;
 
-      const newPriceNGN = priceNGN !== undefined ? Number(priceNGN) : currentProduct.priceNGN;
-      const newPriceUSD = priceUSD !== undefined ? Number(priceUSD) : currentProduct.priceUSD;
+      const newPriceNGN = priceNGN !== undefined ? Number(priceNGN) : (currentProduct.originalPriceNGN ?? currentProduct.priceNGN);
+      const newPriceUSD = priceUSD !== undefined ? Number(priceUSD) : (currentProduct.originalPriceUSD ?? currentProduct.priceUSD);
 
-      const updatedProduct = {
+      const nextDiscountNGN =
+        discountPriceNGN !== undefined
+          ? parseNullableNumber(discountPriceNGN)
+          : parseNullableNumber(currentProduct.discountPriceNGN);
+      const nextDiscountUSD =
+        discountPriceUSD !== undefined
+          ? parseNullableNumber(discountPriceUSD)
+          : parseNullableNumber(currentProduct.discountPriceUSD);
+      const nextDiscountStartsAt =
+        discountStartsAt !== undefined
+          ? parseNullableDate(discountStartsAt)
+          : currentProduct.discountStartsAt || null;
+      const nextDiscountEndsAt =
+        discountEndsAt !== undefined
+          ? parseNullableDate(discountEndsAt)
+          : currentProduct.discountEndsAt || null;
+
+      const updatedBase = {
         id,
         name: name !== undefined ? name.trim() : currentProduct.name,
         cat: cat !== undefined ? cat.trim() : currentProduct.cat,
+        originalPriceNGN: newPriceNGN,
+        originalPriceUSD: newPriceUSD,
         priceNGN: newPriceNGN,
         priceUSD: newPriceUSD,
-        priceN: `₦${Number(newPriceNGN).toLocaleString("en-NG")}`,
-        priceD: `$${Number(newPriceUSD).toLocaleString("en-US")}`,
+        discountPriceNGN: nextDiscountNGN,
+        discountPriceUSD: nextDiscountUSD,
+        discountStartsAt: nextDiscountStartsAt,
+        discountEndsAt: nextDiscountEndsAt,
         tag: tag !== undefined ? tag : currentProduct.tag,
         category: category !== undefined ? category : currentProduct.category,
         img: finalMainImg,
@@ -592,6 +687,7 @@ router.put(
         active: active !== undefined ? (active === true || active === "true") : currentProduct.active,
         soldOut: soldOut !== undefined ? (soldOut === true || soldOut === "true") : Boolean(currentProduct.soldOut),
       };
+      const updatedProduct = applyProductPricing(updatedBase);
 
       if (hasDbUrl && pool) {
         await pool.query(
@@ -599,30 +695,36 @@ router.put(
            SET name = $1, cat = $2, price_ngn = $3, price_usd = $4, tag = $5,
                category = $6, img = $7, pos = $8, description = $9,
                images = $10, colors = $11, sizes = $12, active = $13,
-               sold_out = $14, updated_at = CURRENT_TIMESTAMP
-           WHERE id = $15`,
+               sold_out = $14, discount_price_ngn = $15, discount_price_usd = $16,
+               discount_starts_at = $17, discount_ends_at = $18,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = $19`,
           [
-            updatedProduct.name,
-            updatedProduct.cat,
-            updatedProduct.priceNGN,
-            updatedProduct.priceUSD,
-            updatedProduct.tag,
-            updatedProduct.category,
-            updatedProduct.img,
-            updatedProduct.pos,
-            updatedProduct.desc,
-            JSON.stringify(updatedProduct.images),
-            JSON.stringify(updatedProduct.colors),
-            JSON.stringify(updatedProduct.sizes),
-            updatedProduct.active,
-            updatedProduct.soldOut,
+            updatedBase.name,
+            updatedBase.cat,
+            updatedBase.originalPriceNGN,
+            updatedBase.originalPriceUSD,
+            updatedBase.tag,
+            updatedBase.category,
+            updatedBase.img,
+            updatedBase.pos,
+            updatedBase.desc,
+            JSON.stringify(updatedBase.images),
+            JSON.stringify(updatedBase.colors),
+            JSON.stringify(updatedBase.sizes),
+            updatedBase.active,
+            updatedBase.soldOut,
+            updatedBase.discountPriceNGN,
+            updatedBase.discountPriceUSD,
+            updatedBase.discountStartsAt,
+            updatedBase.discountEndsAt,
             id,
           ]
         );
       } else {
         const idx = fallbackProducts.findIndex((p) => p.id === id);
         if (idx !== -1) {
-          fallbackProducts[idx] = { ...fallbackProducts[idx], ...updatedProduct };
+          fallbackProducts[idx] = { ...fallbackProducts[idx], ...updatedBase };
         }
       }
 
@@ -663,6 +765,165 @@ async function toggleProductBooleanField(id, { dbColumn, propName }, res) {
     res.status(500).json({ success: false, error: err.message });
   }
 }
+
+// POST /api/products/bulk-discount - Apply a scheduled % discount to all live drops, or clear all sales
+router.post("/bulk-discount", async (req, res) => {
+  try {
+    const { action = "apply", percent, endsAt, startsAt } = req.body || {};
+
+    if (action === "clear") {
+      if (hasDbUrl && pool) {
+        await pool.query(
+          `UPDATE products
+           SET discount_price_ngn = NULL,
+               discount_price_usd = NULL,
+               discount_starts_at = NULL,
+               discount_ends_at = NULL,
+               updated_at = CURRENT_TIMESTAMP`
+        );
+        const result = await pool.query("SELECT * FROM products ORDER BY created_at DESC");
+        const products = result.rows.map(mapProductRow);
+        res.json({ success: true, message: "All discounts cleared.", products });
+        triggerSheetBackup();
+        return;
+      }
+
+      fallbackProducts = fallbackProducts.map((p) => ({
+        ...p,
+        discountPriceNGN: null,
+        discountPriceUSD: null,
+        discountStartsAt: null,
+        discountEndsAt: null,
+      }));
+      res.json({
+        success: true,
+        message: "All discounts cleared.",
+        products: fallbackProducts.map((p) => applyProductPricing(p)),
+      });
+      triggerSheetBackup();
+      return;
+    }
+
+    const pct = Number(percent);
+    if (!Number.isFinite(pct) || pct <= 0 || pct >= 95) {
+      return res.status(400).json({
+        success: false,
+        error: "Please enter a valid discount percentage between 1 and 94.",
+      });
+    }
+
+    const parsedEnd = parseNullableDate(endsAt);
+    if (!parsedEnd || new Date(parsedEnd).getTime() <= Date.now()) {
+      return res.status(400).json({
+        success: false,
+        error: "Please choose a future end date/time for the sale.",
+      });
+    }
+    const parsedStart = parseNullableDate(startsAt);
+
+    if (hasDbUrl && pool) {
+      await pool.query(
+        `UPDATE products
+         SET discount_price_ngn = GREATEST(100, ROUND((price_ngn * (1 - ($1 / 100.0))) / 100.0) * 100),
+             discount_price_usd = GREATEST(1, ROUND(price_usd * (1 - ($1 / 100.0)))),
+             discount_starts_at = $2,
+             discount_ends_at = $3,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE active = TRUE`,
+        [pct, parsedStart, parsedEnd]
+      );
+      const result = await pool.query("SELECT * FROM products ORDER BY created_at DESC");
+      const products = result.rows.map(mapProductRow);
+      res.json({
+        success: true,
+        message: `Applied ${pct}% off until ${new Date(parsedEnd).toLocaleString()}.`,
+        products,
+      });
+      triggerSheetBackup();
+      return;
+    }
+
+    fallbackProducts = fallbackProducts.map((p) => {
+      if (p.active === false) return p;
+      const origNGN = Number(p.originalPriceNGN ?? p.priceNGN ?? 60000);
+      const origUSD = Number(p.originalPriceUSD ?? p.priceUSD ?? 45);
+      return {
+        ...p,
+        originalPriceNGN: origNGN,
+        originalPriceUSD: origUSD,
+        discountPriceNGN: Math.max(100, Math.round((origNGN * (1 - pct / 100)) / 100) * 100),
+        discountPriceUSD: Math.max(1, Math.round(origUSD * (1 - pct / 100))),
+        discountStartsAt: parsedStart,
+        discountEndsAt: parsedEnd,
+      };
+    });
+    res.json({
+      success: true,
+      message: `Applied ${pct}% off until ${new Date(parsedEnd).toLocaleString()}.`,
+      products: fallbackProducts.map((p) => applyProductPricing(p)),
+    });
+    triggerSheetBackup();
+  } catch (err) {
+    console.error("Bulk discount error:", err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// PATCH /api/products/:id/discount - Apply or clear a scheduled discount on a single product
+router.patch("/:id/discount", async (req, res) => {
+  const { id } = req.params;
+  const {
+    discountPriceNGN,
+    discountPriceUSD,
+    discountStartsAt,
+    discountEndsAt,
+  } = req.body || {};
+
+  try {
+    const discNGN = parseNullableNumber(discountPriceNGN);
+    const discUSD = parseNullableNumber(discountPriceUSD);
+    const startIso = parseNullableDate(discountStartsAt);
+    const endIso = parseNullableDate(discountEndsAt);
+
+    if (hasDbUrl && pool) {
+      const result = await pool.query(
+        `UPDATE products
+         SET discount_price_ngn = $1,
+             discount_price_usd = $2,
+             discount_starts_at = $3,
+             discount_ends_at = $4,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $5
+         RETURNING *`,
+        [discNGN, discUSD, startIso, endIso, id]
+      );
+      if (result.rowCount === 0) {
+        return res.status(404).json({ success: false, error: "Product not found" });
+      }
+      const product = mapProductRow(result.rows[0]);
+      res.json({ success: true, product });
+      triggerSheetBackup();
+      return;
+    }
+
+    const idx = fallbackProducts.findIndex((p) => p.id === id);
+    if (idx === -1) {
+      return res.status(404).json({ success: false, error: "Product not found" });
+    }
+    fallbackProducts[idx] = {
+      ...fallbackProducts[idx],
+      discountPriceNGN: discNGN,
+      discountPriceUSD: discUSD,
+      discountStartsAt: startIso,
+      discountEndsAt: endIso,
+    };
+    const product = applyProductPricing(fallbackProducts[idx]);
+    res.json({ success: true, product });
+    triggerSheetBackup();
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
 
 // PATCH /api/products/:id/toggle - Toggle active status
 router.patch("/:id/toggle", (req, res) =>

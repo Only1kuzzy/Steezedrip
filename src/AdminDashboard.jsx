@@ -65,6 +65,9 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
   const [editCategory, setEditCategory] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [editSoldOut, setEditSoldOut] = useState(false);
+  const [editDiscountNGN, setEditDiscountNGN] = useState("");
+  const [editDiscountUSD, setEditDiscountUSD] = useState("");
+  const [editDiscountEndsAt, setEditDiscountEndsAt] = useState("");
   const [editSizes, setEditSizes] = useState([]);
   const [editColors, setEditColors] = useState([]);
   const [editGallery, setEditGallery] = useState([]);
@@ -87,6 +90,96 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
   // Google Sheet Backup State
   const [sheetSyncing, setSheetSyncing] = useState(false);
   const [sheetMsg, setSheetMsg] = useState(null);
+
+  // Scheduled Weekly Sale / Discount State
+  const [bulkSalePercent, setBulkSalePercent] = useState("15");
+  const [bulkSaleEnd, setBulkSaleEnd] = useState(() => {
+    const d = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  });
+  const [applyingBulkSale, setApplyingBulkSale] = useState(false);
+
+  const toDatetimeLocal = (isoOrDate) => {
+    if (!isoOrDate) return "";
+    const d = new Date(isoOrDate);
+    if (Number.isNaN(d.getTime())) return "";
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+
+  const makeFutureDatetimeLocal = (days) =>
+    toDatetimeLocal(new Date(Date.now() + days * 24 * 60 * 60 * 1000));
+
+  const handleApplyBulkSale = async () => {
+    const pct = Number(bulkSalePercent);
+    if (!Number.isFinite(pct) || pct <= 0 || pct >= 95) {
+      setCatalogFeedback({ type: "error", text: "Enter a discount percentage between 1 and 94." });
+      return;
+    }
+    const endDate = new Date(bulkSaleEnd);
+    if (!bulkSaleEnd || Number.isNaN(endDate.getTime()) || endDate.getTime() <= Date.now()) {
+      setCatalogFeedback({ type: "error", text: "Choose a future end date & time for the sale." });
+      return;
+    }
+    setApplyingBulkSale(true);
+    setCatalogFeedback(null);
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/products/bulk-discount`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "apply",
+          percent: pct,
+          endsAt: endDate.toISOString(),
+        }),
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.products)) {
+        setCatalog(data.products);
+        if (onCatalogUpdated) {
+          onCatalogUpdated(data.products.filter((p) => p.active !== false));
+        }
+        setCatalogFeedback({
+          type: "success",
+          text: `${pct}% off applied to all live drops! Prices automatically return to normal on ${endDate.toLocaleString()}.`,
+        });
+      } else {
+        setCatalogFeedback({ type: "error", text: data.error || "Could not apply sale." });
+      }
+    } catch (err) {
+      setCatalogFeedback({ type: "error", text: "Network error: " + err.message });
+    } finally {
+      setApplyingBulkSale(false);
+    }
+  };
+
+  const handleClearAllSales = async () => {
+    if (!window.confirm("End all active discounts and restore normal prices immediately?")) return;
+    setApplyingBulkSale(true);
+    setCatalogFeedback(null);
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/products/bulk-discount`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "clear" }),
+      });
+      const data = await res.json();
+      if (data.success && Array.isArray(data.products)) {
+        setCatalog(data.products);
+        if (onCatalogUpdated) {
+          onCatalogUpdated(data.products.filter((p) => p.active !== false));
+        }
+        setCatalogFeedback({ type: "success", text: "All discounts ended. Normal prices restored." });
+      } else {
+        setCatalogFeedback({ type: "error", text: data.error || "Could not clear discounts." });
+      }
+    } catch (err) {
+      setCatalogFeedback({ type: "error", text: "Network error: " + err.message });
+    } finally {
+      setApplyingBulkSale(false);
+    }
+  };
 
   const generateClientCsv = (products) => {
     const headers = [
@@ -653,8 +746,13 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
     setEditingProduct(product);
     setEditName(product.name || "");
     setEditCat(product.cat || "Graphic Tee");
-    setEditPriceNGN(product.priceNGN ? String(product.priceNGN) : "60000");
-    setEditPriceUSD(product.priceUSD ? String(product.priceUSD) : "45");
+    const baseNGN = product.originalPriceNGN ?? product.priceNGN ?? 60000;
+    const baseUSD = product.originalPriceUSD ?? product.priceUSD ?? 45;
+    setEditPriceNGN(String(baseNGN));
+    setEditPriceUSD(String(baseUSD));
+    setEditDiscountNGN(product.discountPriceNGN ? String(product.discountPriceNGN) : "");
+    setEditDiscountUSD(product.discountPriceUSD ? String(product.discountPriceUSD) : "");
+    setEditDiscountEndsAt(toDatetimeLocal(product.discountEndsAt));
     setEditTag(product.tag || "");
     setEditCategory(product.category || "latest");
     setEditDesc(product.desc || "");
@@ -780,6 +878,12 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
       formData.append("cat", editCat.trim());
       formData.append("priceNGN", editPriceNGN);
       formData.append("priceUSD", editPriceUSD);
+      formData.append("discountPriceNGN", editDiscountNGN ? editDiscountNGN : "");
+      formData.append("discountPriceUSD", editDiscountUSD ? editDiscountUSD : "");
+      formData.append(
+        "discountEndsAt",
+        editDiscountEndsAt ? new Date(editDiscountEndsAt).toISOString() : ""
+      );
       formData.append("tag", editTag);
       formData.append("category", editCategory);
       formData.append("desc", editDesc);
@@ -1381,6 +1485,95 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                   </div>
                 </div>
 
+                {/* Scheduled Storewide Weekly Sale Card */}
+                <div
+                  className="admin-card"
+                  style={{
+                    marginBottom: "18px",
+                    borderColor: "rgba(110, 20, 26, 0.4)",
+                    background: "rgba(110, 20, 26, 0.06)",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", flexWrap: "wrap", marginBottom: "12px" }}>
+                    <div>
+                      <strong style={{ fontSize: "14px", color: "var(--gold)" }}>
+                        Scheduled Weekly Sale (Auto-Reverts to Normal Price)
+                      </strong>
+                      <p style={{ margin: "4px 0 0", fontSize: "12px", opacity: 0.8, color: "var(--text)" }}>
+                        Discount all live drops for a few days or a week. Once the end date passes, every piece automatically returns to its normal price.
+                      </p>
+                    </div>
+                    <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        style={{ fontSize: "11px", padding: "5px 10px" }}
+                        onClick={() => setBulkSaleEnd(makeFutureDatetimeLocal(3))}
+                      >
+                        3 Days
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        style={{ fontSize: "11px", padding: "5px 10px" }}
+                        onClick={() => setBulkSaleEnd(makeFutureDatetimeLocal(7))}
+                      >
+                        1 Week
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        style={{ fontSize: "11px", padding: "5px 10px" }}
+                        onClick={() => setBulkSaleEnd(makeFutureDatetimeLocal(14))}
+                      >
+                        2 Weeks
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: "10px", alignItems: "flex-end", flexWrap: "wrap" }}>
+                    <div style={{ flex: "0 0 130px" }}>
+                      <label className="admin-label" style={{ display: "block", marginBottom: "4px" }}>% Off</label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="94"
+                        className="ck-input"
+                        style={{ marginBottom: 0 }}
+                        value={bulkSalePercent}
+                        onChange={(e) => setBulkSalePercent(e.target.value)}
+                      />
+                    </div>
+                    <div style={{ flex: "1 1 220px" }}>
+                      <label className="admin-label" style={{ display: "block", marginBottom: "4px" }}>Ends On (Auto-Reverts After)</label>
+                      <input
+                        type="datetime-local"
+                        className="ck-input"
+                        style={{ marginBottom: 0 }}
+                        value={bulkSaleEnd}
+                        onChange={(e) => setBulkSaleEnd(e.target.value)}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={applyingBulkSale}
+                      onClick={handleApplyBulkSale}
+                      style={{ height: "40px" }}
+                    >
+                      {applyingBulkSale ? "Applying..." : `Apply ${bulkSalePercent || 0}% Off`}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm danger"
+                      disabled={applyingBulkSale}
+                      onClick={handleClearAllSales}
+                      style={{ height: "40px" }}
+                    >
+                      End All Sales
+                    </button>
+                  </div>
+                </div>
+
                 {sheetMsg && (
                   <div className={`admin-alert ${sheetMsg.type}`} style={{ marginBottom: "16px" }}>
                     {sheetMsg.text}
@@ -1434,7 +1627,26 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                                 <div style={{ fontSize: "11px", opacity: 0.6 }}>{item.id}</div>
                               </td>
                               <td>{item.cat}</td>
-                              <td>₦{Number(item.priceNGN || 0).toLocaleString()}</td>
+                              <td>
+                                {item.isOnSale ? (
+                                  <div>
+                                    <strong style={{ color: "var(--gold)" }}>
+                                      ₦{Number(item.priceNGN || 0).toLocaleString()}
+                                    </strong>{" "}
+                                    <span style={{ textDecoration: "line-through", fontSize: "11px", opacity: 0.6 }}>
+                                      ₦{Number(item.originalPriceNGN || item.priceNGN || 0).toLocaleString()}
+                                    </span>
+                                    <div style={{ fontSize: "10px", color: "#4ade80", fontWeight: 700, marginTop: "2px" }}>
+                                      -{item.discountPercent}% SALE
+                                      {item.discountEndsAt
+                                        ? ` · Ends ${new Date(item.discountEndsAt).toLocaleDateString()}`
+                                        : ""}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span>₦{Number(item.originalPriceNGN || item.priceNGN || 0).toLocaleString()}</span>
+                                )}
+                              </td>
                               <td>
                                 <span style={{
                                   fontSize: "12px",
@@ -1815,7 +2027,7 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
 
                   <div className="admin-form-row">
                     <div className="admin-field">
-                      <label className="admin-label">Price (₦ Naira) *</label>
+                      <label className="admin-label">Normal Price (₦ Naira) *</label>
                       <input
                         type="number"
                         className="ck-input"
@@ -1825,12 +2037,103 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                       />
                     </div>
                     <div className="admin-field">
-                      <label className="admin-label">Price ($ USD)</label>
+                      <label className="admin-label">Normal Price ($ USD)</label>
                       <input
                         type="number"
                         className="ck-input"
                         value={editPriceUSD}
                         onChange={(e) => setEditPriceUSD(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Scheduled Discount / Weekly Sale */}
+                  <div
+                    style={{
+                      padding: "12px",
+                      borderRadius: "6px",
+                      border: "1px solid var(--line)",
+                      background: "var(--bg-soft)",
+                      marginBottom: "14px",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "8px" }}>
+                      <label className="admin-label" style={{ margin: 0, color: "var(--gold)" }}>
+                        Temporary Discount Price (Auto-Reverts)
+                      </label>
+                      <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          style={{ fontSize: "10px", padding: "3px 7px" }}
+                          onClick={() => setEditDiscountEndsAt(makeFutureDatetimeLocal(3))}
+                        >
+                          3 Days
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          style={{ fontSize: "10px", padding: "3px 7px" }}
+                          onClick={() => setEditDiscountEndsAt(makeFutureDatetimeLocal(7))}
+                        >
+                          1 Week
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          style={{ fontSize: "10px", padding: "3px 7px" }}
+                          onClick={() => setEditDiscountEndsAt(makeFutureDatetimeLocal(14))}
+                        >
+                          2 Weeks
+                        </button>
+                        {(editDiscountNGN || editDiscountUSD || editDiscountEndsAt) && (
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm danger"
+                            style={{ fontSize: "10px", padding: "3px 7px" }}
+                            onClick={() => {
+                              setEditDiscountNGN("");
+                              setEditDiscountUSD("");
+                              setEditDiscountEndsAt("");
+                            }}
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="admin-form-row" style={{ marginBottom: "8px" }}>
+                      <div className="admin-field" style={{ marginBottom: 0 }}>
+                        <label className="admin-label">Sale Price (₦ Naira)</label>
+                        <input
+                          type="number"
+                          className="ck-input"
+                          style={{ marginBottom: 0 }}
+                          placeholder="e.g. 50000"
+                          value={editDiscountNGN}
+                          onChange={(e) => setEditDiscountNGN(e.target.value)}
+                        />
+                      </div>
+                      <div className="admin-field" style={{ marginBottom: 0 }}>
+                        <label className="admin-label">Sale Price ($ USD)</label>
+                        <input
+                          type="number"
+                          className="ck-input"
+                          style={{ marginBottom: 0 }}
+                          placeholder="e.g. 38"
+                          value={editDiscountUSD}
+                          onChange={(e) => setEditDiscountUSD(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                    <div className="admin-field" style={{ marginBottom: 0 }}>
+                      <label className="admin-label">Sale Ends On (Returns to Normal Price After)</label>
+                      <input
+                        type="datetime-local"
+                        className="ck-input"
+                        style={{ marginBottom: 0 }}
+                        value={editDiscountEndsAt}
+                        onChange={(e) => setEditDiscountEndsAt(e.target.value)}
                       />
                     </div>
                   </div>
@@ -2087,6 +2390,13 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                         <img src={editCoverImage} alt="Cover Preview" className="card-img" />
                         {editSoldOut ? (
                           <span className="card-tag sold-out-tag">SOLD OUT</span>
+                        ) : editDiscountNGN &&
+                          Number(editDiscountNGN) > 0 &&
+                          Number(editDiscountNGN) < Number(editPriceNGN || 0) &&
+                          (!editDiscountEndsAt || new Date(editDiscountEndsAt).getTime() > Date.now()) ? (
+                          <span className="card-tag sale-tag">
+                            -{Math.round(((Number(editPriceNGN) - Number(editDiscountNGN)) / Number(editPriceNGN)) * 100)}% SALE
+                          </span>
                         ) : (
                           editTag && <span className="card-tag">{editTag}</span>
                         )}
@@ -2095,8 +2405,24 @@ export default function AdminDashboard({ onClose, onProductCreated, onCatalogUpd
                         <div className="card-cat">{editCat || "Category"}</div>
                         <h4 className="card-title">{editName || "Drop Name"}</h4>
                         <div className="card-price">
-                          ₦{Number(editPriceNGN || 0).toLocaleString()}{" "}
-                          <span className="secondary">(${editPriceUSD || 0})</span>
+                          {editDiscountNGN &&
+                          Number(editDiscountNGN) > 0 &&
+                          Number(editDiscountNGN) < Number(editPriceNGN || 0) &&
+                          (!editDiscountEndsAt || new Date(editDiscountEndsAt).getTime() > Date.now()) ? (
+                            <>
+                              <span style={{ color: "var(--gold)" }}>
+                                ₦{Number(editDiscountNGN).toLocaleString()}
+                              </span>{" "}
+                              <span style={{ textDecoration: "line-through", fontSize: "12px", opacity: 0.55 }}>
+                                ₦{Number(editPriceNGN || 0).toLocaleString()}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              ₦{Number(editPriceNGN || 0).toLocaleString()}{" "}
+                              <span className="secondary">(${editPriceUSD || 0})</span>
+                            </>
+                          )}
                         </div>
                         <div className="card-sizes">
                           {editSizes.length > 0

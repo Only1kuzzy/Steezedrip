@@ -44,15 +44,23 @@ export async function initDb() {
         sizes JSONB DEFAULT '[]'::jsonb,
         active BOOLEAN DEFAULT TRUE,
         sold_out BOOLEAN DEFAULT FALSE,
+        discount_price_ngn NUMERIC,
+        discount_price_usd NUMERIC,
+        discount_starts_at TIMESTAMP WITH TIME ZONE,
+        discount_ends_at TIMESTAMP WITH TIME ZONE,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
     `);
 
-    // Safely migrate existing products table with sold_out column
+    // Safely migrate existing products table with sold_out & scheduled discount columns
     await client.query(`
       ALTER TABLE products
-        ADD COLUMN IF NOT EXISTS sold_out BOOLEAN DEFAULT FALSE;
+        ADD COLUMN IF NOT EXISTS sold_out BOOLEAN DEFAULT FALSE,
+        ADD COLUMN IF NOT EXISTS discount_price_ngn NUMERIC,
+        ADD COLUMN IF NOT EXISTS discount_price_usd NUMERIC,
+        ADD COLUMN IF NOT EXISTS discount_starts_at TIMESTAMP WITH TIME ZONE,
+        ADD COLUMN IF NOT EXISTS discount_ends_at TIMESTAMP WITH TIME ZONE;
     `);
 
     // Orders table for Paystack & Crypto (NOWPayments) payments
